@@ -143,7 +143,7 @@
     let isSyncing = false;
 
     function getSupabaseConfig() {
-      if (SUPABASE_URL && !SUPABASE_URL.includes('https://xgdqghpnwkzynofweuwz.supabase.co') && SUPABASE_ANON_KEY && !SUPABASE_ANON_KEY.includes('sb_publishable_rJhKohBJBOoOVWmnQYIQTg_0pR_mFO7')) {
+      if (SUPABASE_URL && !SUPABASE_URL.includes('YOUR_SUPABASE') && SUPABASE_ANON_KEY && !SUPABASE_ANON_KEY.includes('YOUR_SUPABASE')) {
         return { url: SUPABASE_URL.trim(), key: SUPABASE_ANON_KEY.trim(), fromCode: true };
       }
       try {
