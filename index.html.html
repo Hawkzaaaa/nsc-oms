@@ -559,6 +559,10 @@
           branchFilter: 'ALL',
           posFilter: 'ALL',
           search: '',
+          page: 1,
+          pageSize: 50,
+          lastSyncedMonth: '',
+          lastSyncedOrderCount: -1,
           monthlyData: (() => {
             try { return JSON.parse(localStorage.getItem('nsc_order_template_monthly_v1') || '{}'); } catch { return {}; }
           })(),
@@ -572,6 +576,8 @@
           branchFilter: 'ALL',
           statusFilter: 'ALL',
           search: '',
+          page: 1,
+          pageSize: 50,
           draft: {
             date: new Date().toISOString().slice(0, 10),
             orderNo: '',
@@ -3530,10 +3536,25 @@
       'WH PVL': 'CDS - WH PVL'
     };
 
-    function saveOrderTemplateMonthly() {
-      try {
-        localStorage.setItem(ORDER_TEMPLATE_STORAGE_KEY, JSON.stringify(state.orderTemplate.monthlyData || {}));
-      } catch (e) {}
+    const LIGHT_TRASH_SVG = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="w-3.5 h-3.5"><polyline points="3 6 5 6 21 6"></polyline><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"></path><path d="M10 11v6"></path><path d="M14 11v6"></path><path d="M9 6V4a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2"></path></svg>';
+    let _otSaveTimer = null;
+    let _otSearchTimer = null;
+    let _tcSaveTimer = null;
+    let _tcSearchTimer = null;
+
+    function saveOrderTemplateMonthly(immediate = true) {
+      const doSave = () => {
+        try {
+          localStorage.setItem(ORDER_TEMPLATE_STORAGE_KEY, JSON.stringify(state.orderTemplate.monthlyData || {}));
+        } catch (e) {}
+      };
+      if (immediate) {
+        clearTimeout(_otSaveTimer);
+        doSave();
+      } else {
+        clearTimeout(_otSaveTimer);
+        _otSaveTimer = setTimeout(doSave, 300);
+      }
     }
 
     function getOrderMonthKey(isoStr) {
@@ -3839,8 +3860,12 @@
     function renderOrderTemplateView() {
       const ot = state.orderTemplate;
       const monthKey = ot.selectedMonth;
-      // Auto-sync any newly added orders for this month without overwriting existing POS/manual edits
-      syncOrdersToOrderTemplate(monthKey, false);
+      // Auto-sync only when switching month or when system order count changes (avoids lag on every render)
+      if (ot.lastSyncedMonth !== monthKey || ot.lastSyncedOrderCount !== state.orders.length) {
+        syncOrdersToOrderTemplate(monthKey, false);
+        ot.lastSyncedMonth = monthKey;
+        ot.lastSyncedOrderCount = state.orders.length;
+      }
 
       const allRows = ot.monthlyData[monthKey] || [];
       // Count Order IDs to highlight multi-item orders in orange (matching reference image)
@@ -3866,6 +3891,12 @@
       const pendingPosCount = allRows.length - mappedCount;
       const totalProductPrice = filteredRows.reduce((acc, r) => acc + (Number(r.productPrice) || 0), 0);
       const totalPosAmount = filteredRows.reduce((acc, r) => acc + (Number(String(r.posAmount || '').replace(/,/g, '')) || 0), 0);
+      const pageSize = Math.max(10, Number(ot.pageSize) || 50);
+      const totalPages = Math.max(1, Math.ceil(filteredRows.length / pageSize));
+      if (ot.page > totalPages) ot.page = totalPages;
+      if (ot.page < 1) ot.page = 1;
+      const startIdx = (ot.page - 1) * pageSize;
+      const pagedRows = filteredRows.slice(startIdx, startIdx + pageSize);
 
       const savedMonths = Array.from(new Set([monthKey, ...Object.keys(ot.monthlyData || {})]))
         .filter(k => /^\d{4}-\d{2}$/.test(k))
@@ -3997,7 +4028,7 @@
                         ยังไม่มีรายการออเดอร์ในเดือน ${escapeHtml(formatThaiMonthLabel(monthKey))} — นำเข้า Order ในระบบหรือกด <strong>"ดึงออเดอร์เข้าเดือนนี้"</strong>
                       </td>
                     </tr>
-                  ` : filteredRows.map(row => {
+                  ` : pagedRows.map(row => {
                     const isMulti = orderIdCounts[row.orderId] > 1;
                     const isCancel = !!row.isCancelled || /ยกเลิก|ของหมด/.test(String(row.remark || ''));
                     const oidBg = isCancel ? 'bg-yellow-300 font-bold text-rose-700' : (isMulti ? 'bg-amber-400/90 font-semibold text-slate-900' : 'bg-white text-slate-800');
@@ -4041,9 +4072,7 @@
                           <input data-otrow="${escapeHtml(row.rowKey)}" data-otfield="deliveryCost" value="${escapeHtml(row.deliveryCost || '')}" placeholder="-" class="w-full bg-transparent text-right px-1 py-0.5 focus:outline-none focus:bg-white rounded">
                         </td>
                         <td class="p-1 text-center">
-                          <button data-otdel="${escapeHtml(row.rowKey)}" class="p-1 rounded text-slate-400 hover:text-rose-600 hover:bg-rose-50" title="ลบแถว">
-                            <i data-lucide="trash-2" class="w-3.5 h-3.5"></i>
-                          </button>
+                          <button data-otdel="${escapeHtml(row.rowKey)}" class="p-1 rounded text-slate-400 hover:text-rose-600 hover:bg-rose-50" title="ลบแถว">${LIGHT_TRASH_SVG}</button>
                         </td>
                       </tr>
                     `;
@@ -4051,6 +4080,19 @@
                 </tbody>
               </table>
             </div>
+            ${filteredRows.length > 0 ? `
+              <div class="px-4 py-3 border-t border-slate-200 bg-slate-50/70 flex flex-wrap items-center justify-between gap-2 text-xs text-slate-600">
+                <div>แสดง <strong>${startIdx + 1}–${Math.min(startIdx + pageSize, filteredRows.length)}</strong> จาก <strong>${filteredRows.length.toLocaleString()}</strong> แถว</div>
+                <div class="flex items-center gap-2">
+                  <select id="ot-page-size" class="px-2 py-1 rounded-lg border border-slate-300 bg-white text-xs">
+                    ${[50, 100, 200].map(sz => `<option value="${sz}" ${pageSize === sz ? 'selected' : ''}>${sz} แถว/หน้า</option>`).join('')}
+                  </select>
+                  <button id="ot-page-prev" ${ot.page <= 1 ? 'disabled' : ''} class="px-2.5 py-1 rounded-lg border border-slate-300 bg-white hover:bg-slate-100 disabled:opacity-40 font-semibold">ก่อนหน้า</button>
+                  <span class="font-semibold text-slate-800">หน้า ${ot.page} / ${totalPages}</span>
+                  <button id="ot-page-next" ${ot.page >= totalPages ? 'disabled' : ''} class="px-2.5 py-1 rounded-lg border border-slate-300 bg-white hover:bg-slate-100 disabled:opacity-40 font-semibold">ถัดไป</button>
+                </div>
+              </div>
+            ` : ''}
           </div>
         </div>
       `;
@@ -4063,6 +4105,7 @@
       if (monthInput) monthInput.addEventListener('change', (e) => {
         if (e.target.value) {
           ot.selectedMonth = e.target.value;
+          ot.page = 1;
           ot.lastUploadSummary = '';
           render();
         }
@@ -4071,6 +4114,7 @@
       document.querySelectorAll('[data-ot-month]').forEach(btn => {
         btn.addEventListener('click', () => {
           ot.selectedMonth = btn.getAttribute('data-ot-month');
+          ot.page = 1;
           ot.lastUploadSummary = '';
           render();
         });
@@ -4112,13 +4156,29 @@
       }
 
       const searchEl = document.getElementById('ot-search-input');
-      if (searchEl) searchEl.addEventListener('input', (e) => { ot.search = e.target.value; render(); });
+      if (searchEl) searchEl.addEventListener('input', (e) => {
+        ot.search = e.target.value;
+        ot.page = 1;
+        clearTimeout(_otSearchTimer);
+        _otSearchTimer = setTimeout(() => {
+          render();
+          const el = document.getElementById('ot-search-input');
+          if (el) { el.focus(); el.setSelectionRange(el.value.length, el.value.length); }
+        }, 250);
+      });
 
       const branchEl = document.getElementById('ot-branch-filter');
-      if (branchEl) branchEl.addEventListener('change', (e) => { ot.branchFilter = e.target.value; render(); });
+      if (branchEl) branchEl.addEventListener('change', (e) => { ot.branchFilter = e.target.value; ot.page = 1; render(); });
 
       const posFilterEl = document.getElementById('ot-pos-filter');
-      if (posFilterEl) posFilterEl.addEventListener('change', (e) => { ot.posFilter = e.target.value; render(); });
+      if (posFilterEl) posFilterEl.addEventListener('change', (e) => { ot.posFilter = e.target.value; ot.page = 1; render(); });
+
+      const otPageSizeEl = document.getElementById('ot-page-size');
+      if (otPageSizeEl) otPageSizeEl.addEventListener('change', (e) => { ot.pageSize = parseInt(e.target.value, 10) || 50; ot.page = 1; render(); });
+      const otPrevBtn = document.getElementById('ot-page-prev');
+      if (otPrevBtn) otPrevBtn.addEventListener('click', () => { if (ot.page > 1) { ot.page--; render(); } });
+      const otNextBtn = document.getElementById('ot-page-next');
+      if (otNextBtn) otNextBtn.addEventListener('click', () => { ot.page++; render(); });
 
       const addRowBtn = document.getElementById('ot-add-row-btn');
       if (addRowBtn) addRowBtn.addEventListener('click', () => {
@@ -4151,10 +4211,7 @@
           const row = rows.find(r => r.rowKey === rk);
           if (!row) return;
           row[field] = e.target.value;
-          saveOrderTemplateMonthly();
-          if (field === 'orderId' || field === 'remark' || field === 'productPrice' || field === 'posAmount') {
-            render();
-          }
+          saveOrderTemplateMonthly(false);
         });
       });
 
@@ -4189,10 +4246,19 @@
     };
     const TIKTOK_CASE_BRANCH_LIST = ['CDS CL', 'CDS CO', 'CDS LP', 'CDS PK', 'RBS R9', 'CDS WH', 'CDS คลัง', 'RBS SS', 'RBS RA'];
 
-    function saveTiktokCasesMonthly() {
-      try {
-        localStorage.setItem(TIKTOK_CASES_STORAGE_KEY, JSON.stringify(state.tiktokCases.monthlyData || {}));
-      } catch (e) {}
+    function saveTiktokCasesMonthly(immediate = true) {
+      const doSave = () => {
+        try {
+          localStorage.setItem(TIKTOK_CASES_STORAGE_KEY, JSON.stringify(state.tiktokCases.monthlyData || {}));
+        } catch (e) {}
+      };
+      if (immediate) {
+        clearTimeout(_tcSaveTimer);
+        doSave();
+      } else {
+        clearTimeout(_tcSaveTimer);
+        _tcSaveTimer = setTimeout(doSave, 300);
+      }
     }
 
     function formatCaseDateDisplay(isoDate) {
@@ -4315,6 +4381,12 @@
       const inProgressCnt = allRows.filter(r => r.status === 'อยู่ระหว่างดำเนินการ').length;
       const doneCnt = allRows.filter(r => r.status === 'เรียบร้อย' || r.status === 'เรียบร้อย - ชดเชย').length;
       const cancelCnt = allRows.filter(r => r.status === 'ยกเลิก').length;
+      const tcPageSize = Math.max(10, Number(tc.pageSize) || 50);
+      const tcTotalPages = Math.max(1, Math.ceil(filteredRows.length / tcPageSize));
+      if (tc.page > tcTotalPages) tc.page = tcTotalPages;
+      if (tc.page < 1) tc.page = 1;
+      const tcStartIdx = (tc.page - 1) * tcPageSize;
+      const tcPagedRows = filteredRows.slice(tcStartIdx, tcStartIdx + tcPageSize);
 
       const savedMonths = Array.from(new Set([monthKey, ...Object.keys(tc.monthlyData || {})]))
         .filter(k => /^\d{4}-\d{2}$/.test(k))
@@ -4498,11 +4570,11 @@
                         ยังไม่มีเคสในเดือน ${escapeHtml(formatThaiMonthLabel(monthKey))} — เลือก Order ด้านบนและกด <strong>"บันทึกเคสลงตาราง"</strong>
                       </td>
                     </tr>
-                  ` : filteredRows.map((row, idx) => {
+                  ` : tcPagedRows.map((row, idx) => {
                     const isCancelRow = row.status === 'ยกเลิก';
                     return `
                       <tr class="hover:bg-slate-50/70 ${isCancelRow ? 'bg-rose-50/60' : ''}">
-                        <td class="p-1.5 border-r border-slate-200 text-center font-mono text-slate-500">${idx + 1}</td>
+                        <td class="p-1.5 border-r border-slate-200 text-center font-mono text-slate-500">${tcStartIdx + idx + 1}</td>
                         <td class="p-1 border-r border-slate-200">
                           <input data-tcrow="${escapeHtml(row.id)}" data-tcfield="date" type="date" value="${escapeHtml(row.date || '')}" class="w-full bg-transparent px-1 py-0.5 text-[11px] font-mono focus:outline-none focus:bg-white rounded">
                         </td>
@@ -4539,9 +4611,7 @@
                           <input data-tcrow="${escapeHtml(row.id)}" data-tcfield="remark" value="${escapeHtml(row.remark || '')}" class="w-full bg-transparent px-1 py-0.5 focus:outline-none focus:bg-white rounded">
                         </td>
                         <td class="p-1 text-center">
-                          <button data-tcdel="${escapeHtml(row.id)}" class="p-1 rounded text-slate-400 hover:text-rose-600 hover:bg-rose-50" title="ลบเคส">
-                            <i data-lucide="trash-2" class="w-3.5 h-3.5"></i>
-                          </button>
+                          <button data-tcdel="${escapeHtml(row.id)}" class="p-1 rounded text-slate-400 hover:text-rose-600 hover:bg-rose-50" title="ลบเคส">${LIGHT_TRASH_SVG}</button>
                         </td>
                       </tr>
                     `;
@@ -4549,6 +4619,19 @@
                 </tbody>
               </table>
             </div>
+            ${filteredRows.length > 0 ? `
+              <div class="px-4 py-3 border-t border-slate-200 bg-slate-50/70 flex flex-wrap items-center justify-between gap-2 text-xs text-slate-600">
+                <div>แสดง <strong>${tcStartIdx + 1}–${Math.min(tcStartIdx + tcPageSize, filteredRows.length)}</strong> จาก <strong>${filteredRows.length.toLocaleString()}</strong> เคส</div>
+                <div class="flex items-center gap-2">
+                  <select id="tc-page-size" class="px-2 py-1 rounded-lg border border-slate-300 bg-white text-xs">
+                    ${[50, 100, 200].map(sz => `<option value="${sz}" ${tcPageSize === sz ? 'selected' : ''}>${sz} เคส/หน้า</option>`).join('')}
+                  </select>
+                  <button id="tc-page-prev" ${tc.page <= 1 ? 'disabled' : ''} class="px-2.5 py-1 rounded-lg border border-slate-300 bg-white hover:bg-slate-100 disabled:opacity-40 font-semibold">ก่อนหน้า</button>
+                  <span class="font-semibold text-slate-800">หน้า ${tc.page} / ${tcTotalPages}</span>
+                  <button id="tc-page-next" ${tc.page >= tcTotalPages ? 'disabled' : ''} class="px-2.5 py-1 rounded-lg border border-slate-300 bg-white hover:bg-slate-100 disabled:opacity-40 font-semibold">ถัดไป</button>
+                </div>
+              </div>
+            ` : ''}
           </div>
         </div>
       `;
@@ -4560,12 +4643,13 @@
 
       const monthInput = document.getElementById('tc-month-input');
       if (monthInput) monthInput.addEventListener('change', (e) => {
-        if (e.target.value) { tc.selectedMonth = e.target.value; render(); }
+        if (e.target.value) { tc.selectedMonth = e.target.value; tc.page = 1; render(); }
       });
 
       document.querySelectorAll('[data-tc-month]').forEach(btn => {
         btn.addEventListener('click', () => {
           tc.selectedMonth = btn.getAttribute('data-tc-month');
+          tc.page = 1;
           render();
         });
       });
@@ -4656,13 +4740,29 @@
       });
 
       const searchEl = document.getElementById('tc-search-input');
-      if (searchEl) searchEl.addEventListener('input', (e) => { tc.search = e.target.value; render(); });
+      if (searchEl) searchEl.addEventListener('input', (e) => {
+        tc.search = e.target.value;
+        tc.page = 1;
+        clearTimeout(_tcSearchTimer);
+        _tcSearchTimer = setTimeout(() => {
+          render();
+          const el = document.getElementById('tc-search-input');
+          if (el) { el.focus(); el.setSelectionRange(el.value.length, el.value.length); }
+        }, 250);
+      });
 
       const branchEl = document.getElementById('tc-branch-filter');
-      if (branchEl) branchEl.addEventListener('change', (e) => { tc.branchFilter = e.target.value; render(); });
+      if (branchEl) branchEl.addEventListener('change', (e) => { tc.branchFilter = e.target.value; tc.page = 1; render(); });
 
       const statusEl = document.getElementById('tc-status-filter');
-      if (statusEl) statusEl.addEventListener('change', (e) => { tc.statusFilter = e.target.value; render(); });
+      if (statusEl) statusEl.addEventListener('change', (e) => { tc.statusFilter = e.target.value; tc.page = 1; render(); });
+
+      const tcPageSizeEl = document.getElementById('tc-page-size');
+      if (tcPageSizeEl) tcPageSizeEl.addEventListener('change', (e) => { tc.pageSize = parseInt(e.target.value, 10) || 50; tc.page = 1; render(); });
+      const tcPrevBtn = document.getElementById('tc-page-prev');
+      if (tcPrevBtn) tcPrevBtn.addEventListener('click', () => { if (tc.page > 1) { tc.page--; render(); } });
+      const tcNextBtn = document.getElementById('tc-page-next');
+      if (tcNextBtn) tcNextBtn.addEventListener('click', () => { tc.page++; render(); });
 
       document.querySelectorAll('[data-tcrow]').forEach(el => {
         el.addEventListener('change', (e) => {
@@ -4672,7 +4772,7 @@
           const row = rows.find(r => r.id === cid);
           if (!row) return;
           row[field] = field === 'orderNo' ? cleanSprintOrderNo(e.target.value) : e.target.value;
-          saveTiktokCasesMonthly();
+          saveTiktokCasesMonthly(false);
           if (field === 'status' || field === 'branch') render();
         });
       });
