@@ -571,6 +571,9 @@
           monthlyData: (() => {
             try { return JSON.parse(localStorage.getItem('nsc_order_template_monthly_v1') || '{}'); } catch { return {}; }
           })(),
+          deletedByMonth: (() => {
+            try { return JSON.parse(localStorage.getItem('nsc_order_template_deleted_v1') || '{}'); } catch { return {}; }
+          })(),
           lastUploadSummary: ''
         },
         tiktokCases: {
@@ -2795,6 +2798,7 @@
               <div class="grid grid-cols-1 sm:grid-cols-3 gap-4">
                 ${visibleBranches.map(br => {
                   const brOrders = orders.filter(o => o.branch === br);
+                  const brOverdue = brOrders.filter(o => evaluateSla(o).isOverdue).length;
                   const brWait = brOrders.filter(o => o.status === 'รอหยิบสินค้า').length;
                   const brInProgress = brOrders.filter(o => o.status === 'กำลังหยิบสินค้า (Picking)' || o.status === 'แพ็กเสร็จแล้ว (Packed)').length;
                   const brDone = brOrders.filter(o => o.status === 'ส่งมอบขนส่งแล้ว (Shipped)').length;
@@ -2806,7 +2810,7 @@
                       </div>
                       <div class="text-xs text-slate-500 mb-3">${BRANCH_LABELS[br]}</div>
                       <div class="space-y-1.5 text-xs">
-                        <div class="flex justify-between"><span>ทั้งหมด</span><span class="font-bold text-slate-900">${brOrders.length}</span></div>
+                        <div class="flex justify-between"><span>งานเกิน SLA</span><span class="font-bold text-tiktok-pink">${brOverdue}</span></div>
                         <div class="flex justify-between"><span>งานรอรับ</span><span class="font-semibold text-amber-700">${brWait}</span></div>
                         <div class="flex justify-between"><span>กำลังหยิบ / แพ็ก</span><span class="font-semibold text-sky-700">${brInProgress}</span></div>
                         <div class="flex justify-between"><span>ส่งมอบขนส่งแล้ว</span><span class="font-semibold text-emerald-700">${brDone}</span></div>
@@ -3572,18 +3576,17 @@
           monthKey,
           updatedAt: nowIso,
           updatedBy: user ? user.name : 'System',
-          rows: ot.monthlyData[monthKey] || []
+          rows: ot.monthlyData[monthKey] || [],
+          deletedRowKeys: ot.deletedByMonth[monthKey] || []
         };
+        ot.cloudMeta[monthKey] = { updatedAt: nowIso, updatedBy: payload.updatedBy };
         const blob = new Blob([JSON.stringify(payload)], { type: 'application/json' });
         const path = `_shared_order_template/order_template_${monthKey}.json`;
-        const { error } = await sbClient.storage.from('shipping-labels').upload(path, blob, {
+        await sbClient.storage.from('shipping-labels').upload(path, blob, {
           upsert: true,
           contentType: 'application/json',
           cacheControl: '0'
         });
-        if (!error) {
-          ot.cloudMeta[monthKey] = { updatedAt: nowIso, updatedBy: payload.updatedBy };
-        }
       } catch (e) {}
     }
 
@@ -3600,14 +3603,22 @@
           const parsed = JSON.parse(txt);
           if (parsed && Array.isArray(parsed.rows)) {
             const prevUpdated = ot.cloudMeta[monthKey] ? ot.cloudMeta[monthKey].updatedAt : '';
+            if (prevUpdated && parsed.updatedAt && parsed.updatedAt < prevUpdated) {
+              ot.cloudLoadedMonths[monthKey] = true;
+              return false;
+            }
             const changed = force || parsed.updatedAt !== prevUpdated || !ot.cloudLoadedMonths[monthKey];
             ot.cloudMeta[monthKey] = { updatedAt: parsed.updatedAt || '', updatedBy: parsed.updatedBy || '' };
             ot.cloudLoadedMonths[monthKey] = true;
             if (changed) {
               ot.monthlyData[monthKey] = parsed.rows;
+              if (Array.isArray(parsed.deletedRowKeys)) {
+                ot.deletedByMonth[monthKey] = parsed.deletedRowKeys;
+              }
               ot.lastSyncedMonth = '';
               try {
                 localStorage.setItem(ORDER_TEMPLATE_STORAGE_KEY, JSON.stringify(ot.monthlyData || {}));
+                localStorage.setItem('nsc_order_template_deleted_v1', JSON.stringify(ot.deletedByMonth || {}));
               } catch (e) {}
               syncOrdersToOrderTemplate(monthKey, false, false);
               ot.lastSyncedMonth = monthKey;
@@ -3634,10 +3645,11 @@
       const doSave = () => {
         try {
           localStorage.setItem(ORDER_TEMPLATE_STORAGE_KEY, JSON.stringify(state.orderTemplate.monthlyData || {}));
+          localStorage.setItem('nsc_order_template_deleted_v1', JSON.stringify(state.orderTemplate.deletedByMonth || {}));
         } catch (e) {}
         if (syncCloud && sbClient) {
           clearTimeout(_otCloudPushTimer);
-          _otCloudPushTimer = setTimeout(() => pushOrderTemplateToCloud(monthKey), immediate ? 50 : 500);
+          _otCloudPushTimer = setTimeout(() => pushOrderTemplateToCloud(monthKey), immediate ? 20 : 500);
         }
       };
       if (immediate) {
@@ -3714,6 +3726,7 @@
           repairedAny = true;
         }
       });
+      const deletedSet = new Set(ot.deletedByMonth[monthKey] || []);
       const existingByRowKey = new Map(rows.map(r => [r.rowKey, r]));
 
       const visible = getVisibleOrders();
@@ -3739,6 +3752,7 @@
               ? Math.round((lineRaw / rawItemsSum) * targetSubtotal * 100) / 100
               : lineRaw;
             const shipAmt = idx === 0 ? finShip : 0;
+            if (deletedSet.has(rKey)) return;
             const existing = existingByRowKey.get(rKey);
             if (!existing) {
               rows.push({
@@ -3768,6 +3782,7 @@
         } else {
           const rKey = `${cleanId}#0`;
           const priceVal = Number(o.financials?.subtotalAfter || o.financials?.orderTotal || (items ? ((Number(items[0].price) || 0) * (Number(items[0].qty) || 1)) : 0));
+          if (deletedSet.has(rKey)) return;
           const existing = existingByRowKey.get(rKey);
           if (!existing) {
             rows.push({
@@ -4304,8 +4319,13 @@
 
       const syncBtn = document.getElementById('ot-sync-orders-btn');
       if (syncBtn) syncBtn.addEventListener('click', async () => {
-        if (sbClient) await pullOrderTemplateFromCloud(ot.selectedMonth, true);
-        syncOrdersToOrderTemplate(ot.selectedMonth, true, true);
+        const mk = ot.selectedMonth;
+        if ((ot.monthlyData[mk] || []).length === 0) {
+          ot.deletedByMonth[mk] = [];
+        } else if (sbClient) {
+          await pullOrderTemplateFromCloud(mk, true);
+        }
+        syncOrdersToOrderTemplate(mk, true, true);
         render();
       });
 
@@ -4418,9 +4438,15 @@
       document.querySelectorAll('[data-otdel]').forEach(btn => {
         btn.addEventListener('click', () => {
           const rk = btn.getAttribute('data-otdel');
-          ot.monthlyData[ot.selectedMonth] = (ot.monthlyData[ot.selectedMonth] || []).filter(r => r.rowKey !== rk);
+          const mk = ot.selectedMonth;
+          const delSet = new Set(ot.deletedByMonth[mk] || []);
+          delSet.add(rk);
+          ot.deletedByMonth[mk] = Array.from(delSet);
+          ot.monthlyData[mk] = (ot.monthlyData[mk] || []).filter(r => r.rowKey !== rk);
           ot.selectedRowKeys = (ot.selectedRowKeys || []).filter(k => k !== rk);
-          saveOrderTemplateMonthly();
+          ot.lastSyncedMonth = mk;
+          ot.lastSyncedOrderCount = state.orders.length;
+          saveOrderTemplateMonthly(true, true);
           render();
         });
       });
@@ -4516,22 +4542,30 @@
           saveOrderTemplateMonthly(true);
           showToast(`ล้างค่า POS จำนวน ${cleared} แถวเรียบร้อยแล้ว`, 'success');
         } else if (act.type === 'delete_selected') {
-          ot.monthlyData[ot.selectedMonth] = rows.filter(r => !selSet.has(r.rowKey));
+          const mk = ot.selectedMonth;
+          const delSet = new Set(ot.deletedByMonth[mk] || []);
+          selSet.forEach(k => delSet.add(k));
+          ot.deletedByMonth[mk] = Array.from(delSet);
+          ot.monthlyData[mk] = rows.filter(r => !selSet.has(r.rowKey));
           ot.selectedRowKeys = [];
           ot.confirmAction = null;
-          ot.lastSyncedMonth = ot.selectedMonth;
+          ot.lastSyncedMonth = mk;
           ot.lastSyncedOrderCount = state.orders.length;
-          saveOrderTemplateMonthly(true);
+          saveOrderTemplateMonthly(true, true);
           showToast(`ลบข้อมูลที่เลือกจำนวน ${act.count} แถวเรียบร้อยแล้ว`, 'success');
         } else if (act.type === 'clear_month') {
-          ot.monthlyData[ot.selectedMonth] = [];
+          const mk = ot.selectedMonth;
+          const delSet = new Set(ot.deletedByMonth[mk] || []);
+          rows.forEach(r => delSet.add(r.rowKey));
+          ot.deletedByMonth[mk] = Array.from(delSet);
+          ot.monthlyData[mk] = [];
           ot.selectedRowKeys = [];
           ot.confirmAction = null;
           ot.page = 1;
-          ot.lastSyncedMonth = ot.selectedMonth;
+          ot.lastSyncedMonth = mk;
           ot.lastSyncedOrderCount = state.orders.length;
-          saveOrderTemplateMonthly(true);
-          showToast(`เคลียร์ข้อมูลเทมเพลตเดือน ${formatThaiMonthLabel(ot.selectedMonth)} เรียบร้อยแล้ว`, 'success');
+          saveOrderTemplateMonthly(true, true);
+          showToast(`เคลียร์ข้อมูลเทมเพลตเดือน ${formatThaiMonthLabel(mk)} เรียบร้อยแล้ว`, 'success');
         }
         render();
       });
