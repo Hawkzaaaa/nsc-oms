@@ -3646,7 +3646,7 @@
               addedCount++;
             } else {
               existing.isCancelled = isCancelled;
-              if (!existing.da && actorName) existing.da = actorName;
+              if ((!existing.da || /^\d{8}$/.test(String(existing.da).trim())) && actorName) existing.da = actorName;
               if (isCancelled && !existing.remark) existing.remark = 'ของหมด / ยกเลิก';
             }
           });
@@ -3674,7 +3674,7 @@
             addedCount++;
           } else {
             existing.isCancelled = isCancelled;
-            if (!existing.da && actorName) existing.da = actorName;
+            if ((!existing.da || /^\d{8}$/.test(String(existing.da).trim())) && actorName) existing.da = actorName;
             if (isCancelled && !existing.remark) existing.remark = 'ของหมด / ยกเลิก';
           }
         }
@@ -3745,8 +3745,8 @@
               cols.paymentType = matchCol(hNorm, ['paymentmedia', 'paymenttype', 'ประเภทการชำระ', 'วิธีชำระ', 'payment']);
               cols.posAmount = matchCol(hNorm, ['paymentamount', 'posamount', 'ยอดpos', 'ยอดเงิน', 'จำนวนเงิน', 'amount']);
               cols.deliveryCost = matchCol(hNorm, ['ค่าขนส่ง', 'deliverycost', 'shippingcost']);
-              cols.da = matchCol(hNorm, ['da']);
-              cols.remark = matchCol(hNorm, ['หมายเหตุ', 'remark', 'note']);
+              cols.da = -1; // Never overwrite DA from POS Excel upload
+              cols.remark = -1;
               break;
             }
           }
@@ -3864,7 +3864,7 @@
       const ot = state.orderTemplate;
       const monthKey = ot.selectedMonth;
       // Auto-sync when switching month, when order count changes, or once to backfill blank DA names
-      const hasBlankDa = (ot.monthlyData[monthKey] || []).some(r => !r.da);
+      const hasBlankDa = (ot.monthlyData[monthKey] || []).some(r => !r.da || /^\d{8}$/.test(String(r.da).trim()));
       if (ot.lastSyncedMonth !== monthKey || ot.lastSyncedOrderCount !== state.orders.length || (hasBlankDa && !ot._daBackfilled)) {
         syncOrdersToOrderTemplate(monthKey, false);
         ot.lastSyncedMonth = monthKey;
