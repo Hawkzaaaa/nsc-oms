@@ -3559,6 +3559,19 @@
       return num.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
     }
 
+    function getOrderActorName(o) {
+      if (!o) return '';
+      if (o.batchId && Array.isArray(state.batches)) {
+        const batch = state.batches.find(b => b.id === o.batchId);
+        if (batch && batch.createdBy) return String(batch.createdBy).trim();
+      }
+      if (Array.isArray(o.timeline) && o.timeline.length > 0) {
+        const actor = o.timeline[0].by || o.timeline[o.timeline.length - 1].by;
+        if (actor) return String(actor).trim();
+      }
+      return String(o.createdBy || '').trim();
+    }
+
     function syncOrdersToOrderTemplate(monthKey, showFeedback = false) {
       const ot = state.orderTemplate;
       if (!ot.monthlyData[monthKey]) ot.monthlyData[monthKey] = [];
@@ -3574,6 +3587,7 @@
         const isCancelled = /ยกเลิก|cancel/i.test(String(o.status || '')) || (o.cancelRequest && o.cancelRequest.status === 'approved');
         const shortBr = ORDER_TEMPLATE_SHORT_BRANCH[o.branch] || o.branch || '';
         const fullBr = ORDER_TEMPLATE_FULL_BRANCH[o.branch] || o.branch || '';
+        const actorName = getOrderActorName(o);
         const items = Array.isArray(o.items) && o.items.length > 0 ? o.items : null;
         const finShip = Number(o.financials?.shippingAfter || 0);
 
@@ -3595,7 +3609,7 @@
                 productPrice: itemPrice,
                 shippingFee: shipAmt,
                 productBranch: shortBr,
-                da: '',
+                da: actorName,
                 branchName: fullBr,
                 remark: isCancelled ? 'ของหมด / ยกเลิก' : (o.note || ''),
                 saleDate: '',
@@ -3608,6 +3622,7 @@
               addedCount++;
             } else {
               existing.isCancelled = isCancelled;
+              if (!existing.da && actorName) existing.da = actorName;
               if (isCancelled && !existing.remark) existing.remark = 'ของหมด / ยกเลิก';
             }
           });
@@ -3622,7 +3637,7 @@
               productPrice: priceVal,
               shippingFee: finShip,
               productBranch: shortBr,
-              da: '',
+              da: actorName,
               branchName: fullBr,
               remark: isCancelled ? 'ของหมด / ยกเลิก' : (o.note || ''),
               saleDate: '',
@@ -3635,6 +3650,7 @@
             addedCount++;
           } else {
             existing.isCancelled = isCancelled;
+            if (!existing.da && actorName) existing.da = actorName;
             if (isCancelled && !existing.remark) existing.remark = 'ของหมด / ยกเลิก';
           }
         }
@@ -3678,22 +3694,32 @@
             return;
           }
 
-          // Locate header row (first row containing Order ID / OrderNo / Ref)
+          // Locate header row (supports POS report headers: Credit Card No./Ref No., Transaction Date, Receipt No., Payment Media, Payment Amount)
           let headerIdx = 0;
           const normH = (s) => String(s || '').toLowerCase().replace(/[^a-z0-9ก-๙]/g, '');
-          const matchCol = (headers, aliases) => headers.findIndex(h => aliases.some(a => h === a || h.includes(a)));
+          const matchCol = (headers, aliases) => {
+            for (const a of aliases) {
+              const exact = headers.findIndex(h => h === a);
+              if (exact >= 0) return exact;
+            }
+            for (const a of aliases) {
+              const partial = headers.findIndex(h => h.includes(a));
+              if (partial >= 0) return partial;
+            }
+            return -1;
+          };
 
           let cols = { orderId: -1, saleDate: -1, receiptNo: -1, paymentType: -1, posAmount: -1, deliveryCost: -1, da: -1, remark: -1 };
-          for (let r = 0; r < Math.min(aoa.length, 10); r++) {
+          for (let r = 0; r < Math.min(aoa.length, 15); r++) {
             const hNorm = aoa[r].map(normH);
-            const oidIdx = matchCol(hNorm, ['orderid', 'orderno', 'เลขออเดอร์', 'หมายเลขออเดอร์', 'referenceno']);
+            const oidIdx = matchCol(hNorm, ['creditcardnorefno', 'creditcardno', 'refno', 'orderid', 'orderno', 'เลขออเดอร์', 'หมายเลขออเดอร์', 'referenceno']);
             if (oidIdx >= 0) {
               headerIdx = r;
               cols.orderId = oidIdx;
-              cols.saleDate = matchCol(hNorm, ['saledate', 'วันที่ขาย', 'date']);
+              cols.saleDate = matchCol(hNorm, ['transactiondate', 'saledate', 'วันที่ขาย', 'date']);
               cols.receiptNo = matchCol(hNorm, ['receiptno', 'เลขที่ใบเสร็จ', 'ใบเสร็จ', 'receipt']);
-              cols.paymentType = matchCol(hNorm, ['paymenttype', 'payment', 'ประเภทการชำระ', 'วิธีชำระ']);
-              cols.posAmount = matchCol(hNorm, ['posamount', 'amount', 'ยอดpos', 'ยอดเงิน', 'จำนวนเงิน']);
+              cols.paymentType = matchCol(hNorm, ['paymentmedia', 'paymenttype', 'ประเภทการชำระ', 'วิธีชำระ', 'payment']);
+              cols.posAmount = matchCol(hNorm, ['paymentamount', 'posamount', 'ยอดpos', 'ยอดเงิน', 'จำนวนเงิน', 'amount']);
               cols.deliveryCost = matchCol(hNorm, ['ค่าขนส่ง', 'deliverycost', 'shippingcost']);
               cols.da = matchCol(hNorm, ['da']);
               cols.remark = matchCol(hNorm, ['หมายเหตุ', 'remark', 'note']);
@@ -3702,7 +3728,7 @@
           }
 
           if (cols.orderId < 0) {
-            showToast('ไม่พบคอลัมน์ Order ID ในไฟล์ Excel ที่อัปโหลด', 'error');
+            showToast('ไม่พบคอลัมน์ Credit Card No./Ref No. หรือ Order ID ในไฟล์ Excel ที่อัปโหลด', 'error');
             return;
           }
 
@@ -3892,7 +3918,7 @@
                   <i data-lucide="upload-cloud" class="w-4 h-4 text-cyan-600"></i>
                   อัปโหลดไฟล์ Excel เพื่อแมป Sale Date / Receipt No. / Payment Type / POS Amount
                 </div>
-                <p class="text-[11px] text-slate-600">ระบบจะจับคู่ตาม <strong>Order ID</strong> อัตโนมัติ (รองรับทั้ง .xlsx, .xls, .csv) และบันทึกเก็บไว้ในเดือน ${escapeHtml(formatThaiMonthLabel(monthKey))} ทันที</p>
+                <p class="text-[11px] text-slate-600">แมปอัตโนมัติ: <strong>Credit Card No./Ref No.</strong> → Order ID · <strong>Transaction Date</strong> → Sale Date · <strong>Receipt No.</strong> → Receipt No. · <strong>Payment Media</strong> → Payment Type · <strong>Payment Amount</strong> → POS Amount</p>
                 ${ot.lastUploadSummary ? `<div class="text-[11px] font-semibold text-emerald-700">${escapeHtml(ot.lastUploadSummary)}</div>` : ''}
               </div>
               <label class="inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl bg-cyan-600 hover:bg-cyan-700 text-white text-xs font-semibold cursor-pointer shrink-0 shadow-sm transition">
