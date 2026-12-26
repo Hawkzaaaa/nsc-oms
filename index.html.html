@@ -669,6 +669,8 @@
           })()
         },
         activeChatBranch: 'CL',
+        chatPendingImages: [],
+        chatLightboxUrl: null,
         chatLastReadByUserRoom: {},
         uploadNotifications: [],
         ackedUploadNotifs: {},
@@ -5353,6 +5355,75 @@
     // -------------------------------------------------------------------------
     // VIEW 5: CHAT (Admin <-> Runner by Branch)
     // -------------------------------------------------------------------------
+    const MAX_CHAT_IMAGES = 10;
+    function parseChatMessageParts(rawText) {
+      const str = String(rawText || '');
+      const re = /\[IMG:((?:https?:\/\/|data:image\/)[^\]]+)\]/g;
+      const imageUrls = [];
+      let m;
+      while ((m = re.exec(str)) !== null) {
+        imageUrls.push(m[1]);
+      }
+      const caption = str.replace(/\[IMG:(?:https?:\/\/|data:image\/)[^\]]+\]/g, '').trim();
+      return { imageUrls, caption };
+    }
+
+    function compressChatImage(file) {
+      return new Promise((resolve, reject) => {
+        if (!file || !file.type || !file.type.startsWith('image/')) {
+          reject(new Error('กรุณาเลือกไฟล์รูปภาพเท่านั้น'));
+          return;
+        }
+        const reader = new FileReader();
+        reader.onerror = () => reject(new Error('ไม่สามารถอ่านไฟล์รูปได้'));
+        reader.onload = () => {
+          const img = new Image();
+          img.onerror = () => reject(new Error('ไฟล์รูปภาพไม่ถูกต้อง'));
+          img.onload = () => {
+            const encodeAt = (maxDim, quality) => {
+              let w = img.naturalWidth || img.width;
+              let h = img.naturalHeight || img.height;
+              if (w > maxDim || h > maxDim) {
+                if (w >= h) { h = Math.round(h * (maxDim / w)); w = maxDim; }
+                else { w = Math.round(w * (maxDim / h)); h = maxDim; }
+              }
+              const canvas = document.createElement('canvas');
+              canvas.width = Math.max(1, w);
+              canvas.height = Math.max(1, h);
+              const ctx = canvas.getContext('2d');
+              ctx.fillStyle = '#ffffff';
+              ctx.fillRect(0, 0, canvas.width, canvas.height);
+              ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+              return { dataUrl: canvas.toDataURL('image/jpeg', quality), width: canvas.width, height: canvas.height };
+            };
+            let res = encodeAt(900, 0.72);
+            let approxKb = Math.round((res.dataUrl.length * 3) / 4 / 1024);
+            if (approxKb > 140) {
+              res = encodeAt(800, 0.58);
+              approxKb = Math.round((res.dataUrl.length * 3) / 4 / 1024);
+            }
+            if (approxKb > 160) {
+              res = encodeAt(640, 0.50);
+              approxKb = Math.round((res.dataUrl.length * 3) / 4 / 1024);
+            }
+            const origKb = Math.max(1, Math.round(file.size / 1024));
+            resolve({ dataUrl: res.dataUrl, width: res.width, height: res.height, sizeKb: approxKb, origKb });
+          };
+          img.src = reader.result;
+        };
+        reader.readAsDataURL(file);
+      });
+    }
+
+    function dataUrlToBlob(dataUrl) {
+      const parts = dataUrl.split(',');
+      const mime = (parts[0].match(/:(.*?);/) || [])[1] || 'image/jpeg';
+      const bin = atob(parts[1]);
+      const arr = new Uint8Array(bin.length);
+      for (let i = 0; i < bin.length; i++) arr[i] = bin.charCodeAt(i);
+      return new Blob([arr], { type: mime });
+    }
+
     function renderChatView(user) {
       const activeBranch = user.role === ROLES.RUNNER
         ? user.branch
@@ -5402,7 +5473,20 @@
                         <span class="px-1.5 py-0.5 rounded bg-tiktok-pink/20 text-tiktok-pink font-semibold">${escapeHtml(c.branch)}</span>
                         ${c.orderId ? `<button data-open-detail="${escapeHtml(c.orderId)}" class="underline text-tiktok-cyanDark font-mono">${escapeHtml(c.orderId)}</button>` : ''}
                       </div>
-                      <div class="text-sm leading-relaxed">${escapeHtml(c.text)}</div>
+                      ${(() => {
+                        const parsed = parseChatMessageParts(c.text);
+                        const imgs = parsed.imageUrls || [];
+                        const gridCls = imgs.length === 1
+                          ? 'mt-1 mb-1.5'
+                          : (imgs.length === 2 ? 'mt-1 mb-1.5 grid grid-cols-2 gap-1.5' : 'mt-1 mb-1.5 grid grid-cols-2 sm:grid-cols-3 gap-1.5');
+                        const imgCls = imgs.length === 1
+                          ? `max-h-56 max-w-full rounded-xl border ${isMine ? 'border-slate-700' : 'border-slate-200'} object-contain cursor-zoom-in hover:opacity-95 transition`
+                          : `w-full h-24 rounded-lg border ${isMine ? 'border-slate-700' : 'border-slate-200'} object-cover cursor-zoom-in hover:opacity-95 transition`;
+                        return `
+                          ${imgs.length > 0 ? `<div class="${gridCls}">${imgs.map((url, idx) => `<img src="${escapeHtml(url)}" data-chat-zoom="${escapeHtml(url)}" alt="รูปแนบแชทงาน ${idx + 1}" class="${imgCls}" loading="lazy" />`).join('')}</div>` : ''}
+                          ${parsed.caption ? `<div class="text-sm leading-relaxed whitespace-pre-wrap">${escapeHtml(parsed.caption)}</div>` : ''}
+                        `;
+                      })()}
                       <div class="text-[10px] mt-1 text-slate-400">${formatThaiTime(c.at)}</div>
                     </div>
                   </div>
@@ -5410,15 +5494,47 @@
               }).join('')}
             </div>
 
+            ${state.chatPendingImages && state.chatPendingImages.length > 0 ? `
+              <div class="px-3 py-2 bg-slate-50 border-t border-slate-200 space-y-2">
+                <div class="flex items-center justify-between text-xs">
+                  <span class="font-semibold text-slate-700">พร้อมส่ง ${state.chatPendingImages.length} / ${MAX_CHAT_IMAGES} รูป (ย่อขนาดอัตโนมัติ · รวม ${state.chatPendingImages.reduce((s, x) => s + (x.sizeKb || 0), 0)} KB)</span>
+                  <button id="chat-clear-imgs-btn" type="button" class="text-rose-600 hover:underline font-medium text-[11px]">ล้างรูปทั้งหมด</button>
+                </div>
+                <div class="flex items-center gap-2 overflow-x-auto pb-1">
+                  ${state.chatPendingImages.map((img, idx) => `
+                    <div class="relative shrink-0 group">
+                      <img src="${escapeHtml(img.dataUrl)}" alt="รูปที่ ${idx + 1}" class="w-14 h-14 rounded-lg object-cover border border-slate-300" />
+                      <span class="absolute bottom-0.5 left-0.5 px-1 rounded bg-black/70 text-[9px] text-white font-mono">${img.sizeKb}K</span>
+                      <button type="button" data-chat-remove-img="${idx}" class="absolute -top-1.5 -right-1.5 w-5 h-5 rounded-full bg-rose-600 text-white text-[10px] font-bold flex items-center justify-center shadow hover:bg-rose-700" title="ลบรูปนี้">✕</button>
+                    </div>
+                  `).join('')}
+                </div>
+              </div>
+            ` : ''}
+
             <form id="chat-form" class="p-3 bg-white border-t border-slate-200 flex flex-col sm:flex-row gap-2">
               <select id="chat-order-input" class="px-3 py-2 rounded-xl border border-slate-300 text-xs bg-slate-50 sm:w-48">
                 <option value="">ไม่อ้างอิง Order</option>
                 ${visibleOrders.map(o => `<option value="${escapeHtml(o.id)}">${escapeHtml(o.id)} (${escapeHtml(o.branch)})</option>`).join('')}
               </select>
-              <input id="chat-text-input" type="text" required placeholder="พิมพ์ข้อความประสานงาน (ระบุสาขาอัตโนมัติตามผู้ใช้งาน)..." class="flex-1 px-3.5 py-2 rounded-xl border border-slate-300 text-sm focus:outline-none focus:ring-2 focus:ring-tiktok-pink" />
-              <button type="submit" class="px-4 py-2 rounded-xl bg-tiktok-pink hover:bg-tiktok-pinkHover text-white text-sm font-semibold">ส่ง</button>
+              <label class="inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-xl border border-slate-300 bg-slate-50 hover:bg-slate-100 text-slate-700 text-xs font-semibold cursor-pointer shrink-0 transition" title="แนบรูปภาพได้สูงสุด 10 รูป (ย่อขนาดอัตโนมัติก่อนส่ง)">
+                <i data-lucide="image-plus" class="w-4 h-4 text-tiktok-pink"></i>
+                <span class="text-[11px]">${state.chatPendingImages && state.chatPendingImages.length > 0 ? `${state.chatPendingImages.length}/${MAX_CHAT_IMAGES}` : 'แนบรูป'}</span>
+                <input id="chat-image-input" type="file" accept="image/*" multiple class="hidden" />
+              </label>
+              <input id="chat-text-input" type="text" placeholder="พิมพ์ข้อความ หรือวางรูป (Ctrl+V) เพื่อประสานงาน..." class="flex-1 px-3.5 py-2 rounded-xl border border-slate-300 text-sm focus:outline-none focus:ring-2 focus:ring-tiktok-pink" />
+              <button type="submit" class="px-4 py-2 rounded-xl bg-tiktok-pink hover:bg-tiktok-pinkHover text-white text-sm font-semibold shrink-0">ส่ง</button>
             </form>
           </div>
+
+          ${state.chatLightboxUrl ? `
+            <div id="chat-lightbox-backdrop" class="fixed inset-0 z-50 bg-black/80 flex items-center justify-center p-4">
+              <div class="relative max-w-3xl max-h-[90vh] flex flex-col items-end gap-2">
+                <button id="chat-lightbox-close" type="button" class="px-3 py-1.5 rounded-xl bg-white/90 hover:bg-white text-slate-900 text-xs font-bold shadow">ปิด ✕</button>
+                <img src="${escapeHtml(state.chatLightboxUrl)}" alt="ขยายรูปแนบแชทงาน" class="max-h-[82vh] max-w-full rounded-xl shadow-2xl object-contain bg-white" />
+              </div>
+            </div>
+          ` : ''}
         </div>
       `;
     }
@@ -8575,25 +8691,148 @@
         });
       });
 
+      const addFilesToChatPending = async (fileList) => {
+        const files = Array.from(fileList || []).filter(f => f && f.type && f.type.startsWith('image/'));
+        if (!files.length) return;
+        const cur = state.chatPendingImages || [];
+        const remaining = MAX_CHAT_IMAGES - cur.length;
+        if (remaining <= 0) {
+          showToast(`แนบรูปได้สูงสุดครั้งละ ${MAX_CHAT_IMAGES} รูป`, 'warning');
+          return;
+        }
+        const toProcess = files.slice(0, remaining);
+        const compressed = [];
+        for (const f of toProcess) {
+          try {
+            compressed.push(await compressChatImage(f));
+          } catch (err) {}
+        }
+        if (compressed.length > 0) {
+          state.chatPendingImages = [...cur, ...compressed];
+          const totalKb = compressed.reduce((s, x) => s + (x.sizeKb || 0), 0);
+          const cappedMsg = files.length > remaining ? ` (จำกัดสูงสุด ${MAX_CHAT_IMAGES} รูป)` : '';
+          showToast(`ย่อขนาดเพิ่ม ${compressed.length} รูป (${totalKb} KB)${cappedMsg}`, 'info');
+          render();
+        }
+      };
+
+      const chatImgInput = document.getElementById('chat-image-input');
+      if (chatImgInput) {
+        chatImgInput.addEventListener('change', async (e) => {
+          const fl = e.target.files;
+          await addFilesToChatPending(fl);
+          e.target.value = '';
+        });
+      }
+
+      const chatTextPaste = document.getElementById('chat-text-input');
+      if (chatTextPaste) {
+        chatTextPaste.addEventListener('paste', async (e) => {
+          const items = e.clipboardData && e.clipboardData.items;
+          if (!items) return;
+          const imgFiles = [];
+          for (const item of items) {
+            if (item.type && item.type.startsWith('image/')) {
+              const f = item.getAsFile();
+              if (f) imgFiles.push(f);
+            }
+          }
+          if (imgFiles.length > 0) {
+            e.preventDefault();
+            await addFilesToChatPending(imgFiles);
+          }
+        });
+      }
+
+      const clearChatImgsBtn = document.getElementById('chat-clear-imgs-btn');
+      if (clearChatImgsBtn) {
+        clearChatImgsBtn.addEventListener('click', () => {
+          state.chatPendingImages = [];
+          render();
+        });
+      }
+
+      document.querySelectorAll('[data-chat-remove-img]').forEach(btn => {
+        btn.addEventListener('click', () => {
+          const idx = parseInt(btn.getAttribute('data-chat-remove-img'), 10);
+          state.chatPendingImages = (state.chatPendingImages || []).filter((_, i) => i !== idx);
+          render();
+        });
+      });
+
+      document.querySelectorAll('[data-chat-zoom]').forEach(img => {
+        img.addEventListener('click', () => {
+          state.chatLightboxUrl = img.getAttribute('data-chat-zoom');
+          render();
+        });
+      });
+      const lbClose = document.getElementById('chat-lightbox-close');
+      if (lbClose) lbClose.addEventListener('click', () => { state.chatLightboxUrl = null; render(); });
+      const lbBackdrop = document.getElementById('chat-lightbox-backdrop');
+      if (lbBackdrop) lbBackdrop.addEventListener('click', (e) => {
+        if (e.target === lbBackdrop) { state.chatLightboxUrl = null; render(); }
+      });
+
       const chatForm = document.getElementById('chat-form');
       if (chatForm) {
-        chatForm.addEventListener('submit', (e) => {
+        chatForm.addEventListener('submit', async (e) => {
           e.preventDefault();
           const user = getCurrentUser();
           const textEl = document.getElementById('chat-text-input');
           const orderEl = document.getElementById('chat-order-input');
-          const text = textEl.value.trim();
-          if (!text) return;
+          const caption = textEl.value.trim();
+          const pendingImgs = (state.chatPendingImages || []).slice(0, MAX_CHAT_IMAGES);
+          if (!caption && pendingImgs.length === 0) return;
           const linkedOrder = orderEl.value ? state.orders.find(o => o.id === orderEl.value) : null;
           const activeRoom = USER_BRANCHES.includes(state.activeChatBranch) ? state.activeChatBranch : USER_BRANCHES[0];
           const branch = user.role === ROLES.RUNNER
             ? user.branch
             : (linkedOrder ? linkedOrder.branch : activeRoom);
+
+          let finalText = caption;
+          if (pendingImgs.length > 0) {
+            const safeBranch = String(branch || 'GEN').replace(/[^a-zA-Z0-9_-]/g, '');
+            const uploadedUrls = await Promise.all(pendingImgs.map(async (pImg, i) => {
+              let imgUrl = pImg.dataUrl;
+              if (sbClient) {
+                try {
+                  const blob = dataUrlToBlob(pImg.dataUrl);
+                  const path = `_chat_images/${safeBranch}_${Date.now()}_${i}_${Math.random().toString(36).slice(2, 6)}.jpg`;
+                  const { error: upErr } = await sbClient.storage.from('shipping-labels').upload(path, blob, {
+                    upsert: false,
+                    contentType: 'image/jpeg'
+                  });
+                  if (!upErr) {
+                    const { data: pubData } = sbClient.storage.from('shipping-labels').getPublicUrl(path);
+                    if (pubData && pubData.publicUrl) imgUrl = pubData.publicUrl;
+                  }
+                } catch (err) {}
+              }
+              return `[IMG:${imgUrl}]`;
+            }));
+            const imgTags = uploadedUrls.join('\n');
+            finalText = caption ? `${imgTags}\n${caption}` : imgTags;
+          }
+
+          state.chatPendingImages = [];
+          textEl.value = '';
           if (sbClient) {
             sbClient.from('chats').insert({
               branch, order_id: orderEl.value || null,
-              sender_name: user.name, sender_role: user.role, text
+              sender_name: user.name, sender_role: user.role, text: finalText
             }).then(() => syncAllFromSupabase(false));
+          } else {
+            state.chats.push({
+              id: 'chat_' + Date.now(),
+              branch,
+              orderId: orderEl.value || null,
+              sender: user.name,
+              role: user.role,
+              text: finalText,
+              at: new Date().toISOString()
+            });
+            saveState();
+            render();
           }
         });
       }
