@@ -3571,7 +3571,7 @@
 
       monthOrders.forEach(o => {
         const cleanId = cleanSprintOrderNo(o.id);
-        const isCancelled = (o.status === STATUS.CANCELLED) || (o.cancelRequest && o.cancelRequest.status === 'approved');
+        const isCancelled = /ยกเลิก|cancel/i.test(String(o.status || '')) || (o.cancelRequest && o.cancelRequest.status === 'approved');
         const shortBr = ORDER_TEMPLATE_SHORT_BRANCH[o.branch] || o.branch || '';
         const fullBr = ORDER_TEMPLATE_FULL_BRANCH[o.branch] || o.branch || '';
         const items = Array.isArray(o.items) && o.items.length > 0 ? o.items : null;
@@ -4357,10 +4357,7 @@
                 <i data-lucide="plus-circle" class="w-4 h-4 text-tiktok-pink"></i>
                 บันทึกเคสใหม่ลงเดือน ${escapeHtml(formatThaiMonthLabel(monthKey))}
               </div>
-              <select id="tc-draft-oms-pick" class="sm:max-w-md w-full px-3 py-1.5 rounded-xl border border-amber-300 bg-amber-50/50 text-xs">
-                <option value="">-- เลือก Order จากระบบเพื่อดึงชื่อ Account, ราคา, สินค้า และ Branch อัตโนมัติ --</option>
-                ${visibleOrders.slice(0, 150).map(o => `<option value="${escapeHtml(o.id)}">[${escapeHtml(o.branch)}] ${escapeHtml(o.id)} — ${escapeHtml(o.customerName)} (${Number(o.financials?.orderTotal || 0).toLocaleString()} ฿)</option>`).join('')}
-              </select>
+              <span class="text-[11px] text-slate-500">กรอกเลขที่ Order แล้วกดปุ่ม <strong>ดึงข้อมูล</strong> เพื่อเติมชื่อ Account, ราคา, สินค้า และ Branch อัตโนมัติ</span>
             </div>
 
             <div class="grid grid-cols-1 md:grid-cols-4 gap-3 text-xs">
@@ -4370,7 +4367,13 @@
               </div>
               <div>
                 <label class="block font-semibold text-slate-700 mb-1">Order No. *</label>
-                <input id="tc-d-orderNo" type="text" value="${escapeHtml(d.orderNo)}" placeholder="กรอกหรือเลือกจาก Order" class="w-full px-3 py-2 rounded-xl border border-slate-300 font-mono text-xs">
+                <div class="flex gap-1.5">
+                  <input id="tc-d-orderNo" type="text" value="${escapeHtml(d.orderNo)}" placeholder="กรอกหรือวางเลข Order" class="flex-1 min-w-0 px-3 py-2 rounded-xl border border-slate-300 font-mono text-xs focus:outline-none focus:ring-2 focus:ring-tiktok-pink/30">
+                  <button id="tc-pull-order-btn" type="button" class="inline-flex items-center gap-1 px-3 py-2 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-xs font-semibold shrink-0 transition" title="ดึงข้อมูลจาก Order ใน NSC OMS">
+                    <i data-lucide="search" class="w-3.5 h-3.5"></i>
+                    ดึงข้อมูล
+                  </button>
+                </div>
               </div>
               <div>
                 <label class="block font-semibold text-slate-700 mb-1">ชื่อ Account ลูกค้า (ดึงอัตโนมัติ)</label>
@@ -4546,13 +4549,21 @@
         exportTiktokCasesExcel(tc.selectedMonth);
       });
 
-      const omsPick = document.getElementById('tc-draft-oms-pick');
-      if (omsPick) omsPick.addEventListener('change', (e) => {
-        if (e.target.value && applyOrderToCaseDraft(e.target.value)) {
-          showToast(`ดึงข้อมูล Order ${e.target.value} เข้าแบบฟอร์มเคสแล้ว`, 'info');
-          render();
-        }
-      });
+      const runCaseOrderPull = () => {
+        const oidInput = document.getElementById('tc-d-orderNo');
+        const q = cleanSprintOrderNo(oidInput ? oidInput.value : d.orderNo);
+        if (!q) { showToast('กรุณากรอกเลขที่ Order ก่อนกดดึงข้อมูล', 'warning'); return; }
+        const vis = getVisibleOrders();
+        const hit = vis.find(o => cleanSprintOrderNo(o.id) === q) || vis.find(o => cleanSprintOrderNo(o.id).includes(q));
+        if (!hit) { showToast(`ไม่พบ Order "${q}" ในระบบ NSC OMS`, 'warning'); return; }
+        applyOrderToCaseDraft(hit.id);
+        showToast(`ดึงข้อมูล Order ${hit.id} (สาขา ${hit.branch}) เรียบร้อยแล้ว`, 'success');
+        render();
+      };
+      const pullOrderBtn = document.getElementById('tc-pull-order-btn');
+      if (pullOrderBtn) pullOrderBtn.addEventListener('click', runCaseOrderPull);
+      const oidDraftEl = document.getElementById('tc-d-orderNo');
+      if (oidDraftEl) oidDraftEl.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); runCaseOrderPull(); } });
 
       const bindDraft = (id, field) => {
         const el = document.getElementById(id);
@@ -4560,13 +4571,6 @@
         const evt = el.tagName === 'SELECT' || el.type === 'date' ? 'change' : 'input';
         el.addEventListener(evt, (e) => {
           d[field] = e.target.value;
-          if (field === 'orderNo') {
-            const clean = cleanSprintOrderNo(e.target.value);
-            if (clean && state.orders.some(o => cleanSprintOrderNo(o.id) === clean)) {
-              applyOrderToCaseDraft(clean);
-              render();
-            }
-          }
         });
       };
       bindDraft('tc-d-date', 'date');
@@ -5700,16 +5704,22 @@
           ${sb.mode === '1by1' ? `
             <!-- SINGLE 1-BY-1 MODE -->
             <div class="bg-white rounded-2xl border border-slate-200 shadow-sm p-5 space-y-5">
-              <!-- Quick Pull from NSC OMS -->
-              <div class="p-3.5 rounded-xl bg-slate-50 border border-slate-200 flex flex-col sm:flex-row sm:items-center gap-3">
+              <!-- Quick Pull from NSC OMS (Search + Pull) -->
+              <div class="p-3.5 rounded-xl bg-slate-50 border border-slate-200 flex flex-col sm:flex-row sm:items-center gap-2.5">
                 <div class="flex items-center gap-2 text-xs font-semibold text-slate-700 shrink-0">
                   <i data-lucide="sparkles" class="w-4 h-4 text-tiktok-pink"></i>
                   ดึงข้อมูลจาก Order ใน NSC OMS:
                 </div>
-                <select id="sprint-single-oms-pick" class="flex-1 px-3 py-2 rounded-xl border border-slate-300 bg-white text-xs">
-                  <option value="">-- เลือก Order เพื่อเติมเลขออเดอร์ ชื่อลูกค้า มูลค่า และสาขาอัตโนมัติ --</option>
-                  ${visibleOrders.slice(0, 120).map(o => `<option value="${escapeHtml(o.id)}">[${escapeHtml(o.branch)}] ${escapeHtml(o.id)} — ${escapeHtml(o.customerName)} (${Number(o.financials?.orderTotal || 0).toLocaleString()} ฿)</option>`).join('')}
-                </select>
+                <div class="flex-1 flex items-center gap-2">
+                  <div class="relative flex-1">
+                    <i data-lucide="search" class="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none"></i>
+                    <input id="sprint-single-oms-search" type="text" value="${escapeHtml(sb.omsSearchQuery || '')}" placeholder="พิมพ์หรือวางเลข Order ID เพื่อค้นหา..." class="w-full pl-8 pr-3 py-2 rounded-xl border border-slate-300 bg-white text-xs font-mono focus:outline-none focus:ring-2 focus:ring-tiktok-pink/30 focus:border-tiktok-pink">
+                  </div>
+                  <button id="sprint-single-oms-pull-btn" type="button" class="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-xs font-semibold shrink-0 transition">
+                    <i data-lucide="download" class="w-3.5 h-3.5"></i>
+                    ดึงข้อมูล
+                  </button>
+                </div>
               </div>
 
               <div class="grid grid-cols-1 md:grid-cols-4 gap-4">
@@ -6132,15 +6142,21 @@
 
           <!-- RETURN FORM (1-BY-1) -->
             <div class="bg-white rounded-2xl border border-slate-200 shadow-sm p-5 space-y-5">
-              <div class="p-3.5 rounded-xl bg-amber-50/70 border border-amber-200/80 flex flex-col sm:flex-row sm:items-center gap-3">
+              <div class="p-3.5 rounded-xl bg-amber-50/70 border border-amber-200/80 flex flex-col sm:flex-row sm:items-center gap-2.5">
                 <div class="flex items-center gap-2 text-xs font-semibold text-amber-900 shrink-0">
                   <i data-lucide="rotate-ccw" class="w-4 h-4 text-amber-600"></i>
                   ดึงข้อมูลจาก Order ใน NSC OMS:
                 </div>
-                <select id="sprint-return-single-oms-pick" class="flex-1 px-3 py-2 rounded-xl border border-amber-300 bg-white text-xs">
-                  <option value="">-- เลือก Order เพื่อเติมเลขออเดอร์ ชื่อลูกค้า มูลค่า และสาขาปลายทางรับคืนอัตโนมัติ --</option>
-                  ${visibleOrders.slice(0, 120).map(o => `<option value="${escapeHtml(o.id)}">[${escapeHtml(o.branch)}] ${escapeHtml(o.id)} — ${escapeHtml(o.customerName)} (${Number(o.financials?.orderTotal || 0).toLocaleString()} ฿)</option>`).join('')}
-                </select>
+                <div class="flex-1 flex items-center gap-2">
+                  <div class="relative flex-1">
+                    <i data-lucide="search" class="w-3.5 h-3.5 text-amber-500 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none"></i>
+                    <input id="sprint-return-single-oms-search" type="text" value="${escapeHtml(rb.omsSearchQuery || '')}" placeholder="พิมพ์หรือวางเลข Order ID เพื่อค้นหา..." class="w-full pl-8 pr-3 py-2 rounded-xl border border-amber-300 bg-white text-xs font-mono focus:outline-none focus:ring-2 focus:ring-amber-400/40 focus:border-amber-500">
+                  </div>
+                  <button id="sprint-return-single-oms-pull-btn" type="button" class="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-amber-600 hover:bg-amber-700 text-white text-xs font-semibold shrink-0 transition">
+                    <i data-lucide="download" class="w-3.5 h-3.5"></i>
+                    ดึงข้อมูล
+                  </button>
+                </div>
               </div>
 
               <div class="grid grid-cols-1 md:grid-cols-4 gap-4">
@@ -6357,10 +6373,15 @@
 
 
 
-      const retOmsPick = document.getElementById('sprint-return-single-oms-pick');
-      if (retOmsPick) retOmsPick.addEventListener('change', (e) => {
-        const ord = state.orders.find(o => o.id === e.target.value);
-        if (!ord) return;
+      const retOmsSearch = document.getElementById('sprint-return-single-oms-search');
+      const retOmsPullBtn = document.getElementById('sprint-return-single-oms-pull-btn');
+      const runReturnOmsPull = () => {
+        const q = cleanSprintOrderNo(retOmsSearch ? retOmsSearch.value : (rb.omsSearchQuery || ''));
+        rb.omsSearchQuery = q;
+        if (!q) { showToast('กรุณากรอกเลข Order ID ที่ต้องการค้นหา', 'warning'); return; }
+        const vis = getVisibleOrders();
+        const ord = vis.find(o => cleanSprintOrderNo(o.id) === q) || vis.find(o => cleanSprintOrderNo(o.id).includes(q));
+        if (!ord) { showToast(`ไม่พบ Order "${q}" ในระบบ NSC OMS`, 'warning'); return; }
         const nm = splitFullNameThai(ord.customerName);
         rb.single.orderNo = cleanSprintOrderNo(ord.id);
         rb.single.firstName = nm.first;
@@ -6369,9 +6390,14 @@
         if (BRANCH_TO_SPRINT_RETURN_CHANNEL[ord.branch]) {
           rb.receiverChannel = BRANCH_TO_SPRINT_RETURN_CHANNEL[ord.branch];
         }
-        showToast(`ดึงข้อมูล Order ${ord.id} (รับคืนเข้าสาขา ${ord.branch}) แล้ว — กรุณาเติมเบอร์โทรและที่อยู่ลูกค้า`, 'info');
+        showToast(`ดึงข้อมูล Order ${ord.id} (รับคืนเข้าสาขา ${ord.branch}) แล้ว — กรุณาเติมเบอร์โทรและที่อยู่ลูกค้า`, 'success');
         render();
-      });
+      };
+      if (retOmsSearch) {
+        retOmsSearch.addEventListener('input', (e) => { rb.omsSearchQuery = e.target.value; });
+        retOmsSearch.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); runReturnOmsPull(); } });
+      }
+      if (retOmsPullBtn) retOmsPullBtn.addEventListener('click', runReturnOmsPull);
 
       const bindReturnSingle = (id, field, rerender = false) => {
         const el = document.getElementById(id);
@@ -6490,10 +6516,15 @@
       });
 
       // Single 1-by-1 mode listeners
-      const omsPick = document.getElementById('sprint-single-oms-pick');
-      if (omsPick) omsPick.addEventListener('change', (e) => {
-        const ord = state.orders.find(o => o.id === e.target.value);
-        if (!ord) return;
+      const omsSearch = document.getElementById('sprint-single-oms-search');
+      const omsPullBtn = document.getElementById('sprint-single-oms-pull-btn');
+      const runOutboundOmsPull = () => {
+        const q = cleanSprintOrderNo(omsSearch ? omsSearch.value : (sb.omsSearchQuery || ''));
+        sb.omsSearchQuery = q;
+        if (!q) { showToast('กรุณากรอกเลข Order ID ที่ต้องการค้นหา', 'warning'); return; }
+        const vis = getVisibleOrders();
+        const ord = vis.find(o => cleanSprintOrderNo(o.id) === q) || vis.find(o => cleanSprintOrderNo(o.id).includes(q));
+        if (!ord) { showToast(`ไม่พบ Order "${q}" ในระบบ NSC OMS`, 'warning'); return; }
         const nm = splitFullNameThai(ord.customerName);
         sb.single.orderNo = cleanSprintOrderNo(ord.id);
         sb.single.firstName = nm.first;
@@ -6502,9 +6533,14 @@
         if (BRANCH_TO_SPRINT_CHANNEL[ord.branch]) {
           sb.senderChannel = BRANCH_TO_SPRINT_CHANNEL[ord.branch];
         }
-        showToast(`ดึงข้อมูล Order ${ord.id} (สาขา ${ord.branch}) แล้ว — กรุณาเติมเบอร์โทรและที่อยู่ผู้รับ`, 'info');
+        showToast(`ดึงข้อมูล Order ${ord.id} (สาขา ${ord.branch}) แล้ว — กรุณาเติมเบอร์โทรและที่อยู่ผู้รับ`, 'success');
         render();
-      });
+      };
+      if (omsSearch) {
+        omsSearch.addEventListener('input', (e) => { sb.omsSearchQuery = e.target.value; });
+        omsSearch.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); runOutboundOmsPull(); } });
+      }
+      if (omsPullBtn) omsPullBtn.addEventListener('click', runOutboundOmsPull);
 
       const bindSingle = (id, field, rerender = false) => {
         const el = document.getElementById(id);
