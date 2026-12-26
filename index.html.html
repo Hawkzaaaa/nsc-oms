@@ -3582,15 +3582,18 @@
 
     function getOrderActorName(o) {
       if (!o) return '';
+      if (o.createdBy && String(o.createdBy).trim()) return String(o.createdBy).trim();
       if (o.batchId && Array.isArray(state.batches)) {
         const batch = state.batches.find(b => b.id === o.batchId);
-        if (batch && batch.createdBy) return String(batch.createdBy).trim();
+        if (batch && batch.createdBy && String(batch.createdBy).trim()) return String(batch.createdBy).trim();
       }
       if (Array.isArray(o.timeline) && o.timeline.length > 0) {
-        const actor = o.timeline[0].by || o.timeline[o.timeline.length - 1].by;
-        if (actor) return String(actor).trim();
+        const adminEntry = o.timeline.find(t => (t.role === ROLES.ADMIN || t.role === ROLES.MANAGER) && (t.actor || t.by));
+        if (adminEntry) return String(adminEntry.actor || adminEntry.by).trim();
+        const firstEntry = o.timeline[o.timeline.length - 1] || o.timeline[0];
+        if (firstEntry && (firstEntry.actor || firstEntry.by)) return String(firstEntry.actor || firstEntry.by).trim();
       }
-      return String(o.createdBy || '').trim();
+      return '';
     }
 
     function syncOrdersToOrderTemplate(monthKey, showFeedback = false) {
@@ -3860,11 +3863,13 @@
     function renderOrderTemplateView() {
       const ot = state.orderTemplate;
       const monthKey = ot.selectedMonth;
-      // Auto-sync only when switching month or when system order count changes (avoids lag on every render)
-      if (ot.lastSyncedMonth !== monthKey || ot.lastSyncedOrderCount !== state.orders.length) {
+      // Auto-sync when switching month, when order count changes, or once to backfill blank DA names
+      const hasBlankDa = (ot.monthlyData[monthKey] || []).some(r => !r.da);
+      if (ot.lastSyncedMonth !== monthKey || ot.lastSyncedOrderCount !== state.orders.length || (hasBlankDa && !ot._daBackfilled)) {
         syncOrdersToOrderTemplate(monthKey, false);
         ot.lastSyncedMonth = monthKey;
         ot.lastSyncedOrderCount = state.orders.length;
+        ot._daBackfilled = true;
       }
 
       const allRows = ot.monthlyData[monthKey] || [];
