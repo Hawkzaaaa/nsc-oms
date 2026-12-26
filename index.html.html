@@ -563,6 +563,8 @@
           pageSize: 50,
           lastSyncedMonth: '',
           lastSyncedOrderCount: -1,
+          selectedRowKeys: [],
+          confirmAction: null,
           monthlyData: (() => {
             try { return JSON.parse(localStorage.getItem('nsc_order_template_monthly_v1') || '{}'); } catch { return {}; }
           })(),
@@ -3593,6 +3595,9 @@
         const firstEntry = o.timeline[o.timeline.length - 1] || o.timeline[0];
         if (firstEntry && (firstEntry.actor || firstEntry.by)) return String(firstEntry.actor || firstEntry.by).trim();
       }
+      if (state.printCounts && state.printCounts[o.id] && state.printCounts[o.id].lastPrintedBy) {
+        return String(state.printCounts[o.id].lastPrintedBy).trim();
+      }
       return '';
     }
 
@@ -3600,6 +3605,17 @@
       const ot = state.orderTemplate;
       if (!ot.monthlyData[monthKey]) ot.monthlyData[monthKey] = [];
       const rows = ot.monthlyData[monthKey];
+      // Clean any 8-digit date string (e.g. 20261215) mistakenly saved in DA earlier and backfill real actor name
+      const orderByCleanId = new Map((state.orders || []).map(o => [cleanSprintOrderNo(o.id), o]));
+      rows.forEach(r => {
+        const curDa = String(r.da || '').trim();
+        const isBadDateDa = /^\d{8}$/.test(curDa) || /^\d{2}\.\d{2}\.\d{4}$/.test(curDa);
+        if (!curDa || isBadDateDa) {
+          const matchedOrd = orderByCleanId.get(cleanSprintOrderNo(r.orderId));
+          const realActor = matchedOrd ? getOrderActorName(matchedOrd) : '';
+          r.da = realActor || '';
+        }
+      });
       const existingByRowKey = new Map(rows.map(r => [r.rowKey, r]));
 
       const visible = getVisibleOrders();
@@ -3862,6 +3878,8 @@
 
     function renderOrderTemplateView() {
       const ot = state.orderTemplate;
+      const curUser = getCurrentUser();
+      const isManager = curUser && curUser.role === ROLES.MANAGER;
       const monthKey = ot.selectedMonth;
       // Auto-sync when switching month, when order count changes, or once to backfill blank DA names
       const hasBlankDa = (ot.monthlyData[monthKey] || []).some(r => !r.da || /^\d{8}$/.test(String(r.da).trim()));
@@ -3902,6 +3920,10 @@
       if (ot.page < 1) ot.page = 1;
       const startIdx = (ot.page - 1) * pageSize;
       const pagedRows = filteredRows.slice(startIdx, startIdx + pageSize);
+      const validKeySet = new Set(allRows.map(r => r.rowKey));
+      ot.selectedRowKeys = (ot.selectedRowKeys || []).filter(k => validKeySet.has(k));
+      const selectedSet = new Set(ot.selectedRowKeys);
+      const allPageSelected = pagedRows.length > 0 && pagedRows.every(r => selectedSet.has(r.rowKey));
 
       const savedMonths = Array.from(new Set([monthKey, ...Object.keys(ot.monthlyData || {})]))
         .filter(k => /^\d{4}-\d{2}$/.test(k))
@@ -3999,10 +4021,31 @@
                 <option value="MAPPED" ${ot.posFilter === 'MAPPED' ? 'selected' : ''}>อัปเดต POS แล้ว (${mappedCount})</option>
               </select>
             </div>
-            <button id="ot-add-row-btn" class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-slate-300 hover:bg-slate-50 text-slate-700 text-xs font-semibold">
-              <i data-lucide="plus" class="w-3.5 h-3.5"></i>
-              เพิ่มแถวเอง
-            </button>
+            <div class="flex flex-wrap items-center gap-2">
+              <button id="ot-add-row-btn" class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-slate-300 hover:bg-slate-50 text-slate-700 text-xs font-semibold">
+                <i data-lucide="plus" class="w-3.5 h-3.5"></i>
+                เพิ่มแถวเอง
+              </button>
+              ${isManager ? `
+                <button id="ot-select-all-filtered" class="px-3 py-1.5 rounded-xl border border-slate-300 hover:bg-slate-50 text-slate-700 text-xs font-semibold">
+                  เลือกทั้งหมด (${filteredRows.length})
+                </button>
+                ${selectedSet.size > 0 ? `
+                  <button id="ot-unselect-all" class="px-2.5 py-1.5 rounded-xl text-slate-500 hover:bg-slate-100 text-xs font-medium">ยกเลิกเลือก</button>
+                  <button id="ot-bulk-clear-pos" class="px-3 py-1.5 rounded-xl border border-amber-300 bg-amber-50 hover:bg-amber-100 text-amber-800 text-xs font-semibold">
+                    ล้างค่า POS ที่เลือก (${selectedSet.size})
+                  </button>
+                  <button id="ot-bulk-delete-rows" class="px-3 py-1.5 rounded-xl bg-rose-600 hover:bg-rose-700 text-white text-xs font-semibold">
+                    ลบที่เลือก (${selectedSet.size})
+                  </button>
+                ` : ''}
+                ${allRows.length > 0 ? `
+                  <button id="ot-clear-month-btn" class="px-3 py-1.5 rounded-xl border border-rose-300 bg-rose-50 hover:bg-rose-100 text-rose-700 text-xs font-semibold">
+                    เคลียร์ทั้งเดือน
+                  </button>
+                ` : ''}
+              ` : ''}
+            </div>
           </div>
 
           <!-- 12-Column Order Template Table (Styled after attached Excel template) -->
@@ -4011,6 +4054,7 @@
               <table class="w-full text-xs text-left border-collapse min-w-[1260px]">
                 <thead>
                   <tr class="border-b border-slate-300 font-bold text-center">
+                    ${isManager ? `<th class="p-2 bg-slate-900 text-white border-r border-slate-700 w-9 text-center"><input id="ot-select-all-page" type="checkbox" ${allPageSelected ? 'checked' : ''} class="rounded cursor-pointer" title="เลือกทั้งหมดในหน้านี้"></th>` : ''}
                     <th class="p-2 bg-slate-900 text-white border-r border-slate-700 w-44">Order ID</th>
                     <th class="p-2 bg-yellow-300 text-slate-900 border-r border-slate-300 w-24">ราคาสินค้า</th>
                     <th class="p-2 bg-yellow-300 text-slate-900 border-r border-slate-300 w-20">ค่าจัดส่ง</th>
@@ -4029,7 +4073,7 @@
                 <tbody class="divide-y divide-slate-200">
                   ${filteredRows.length === 0 ? `
                     <tr>
-                      <td colspan="13" class="p-8 text-center text-slate-400">
+                      <td colspan="${isManager ? 14 : 13}" class="p-8 text-center text-slate-400">
                         ยังไม่มีรายการออเดอร์ในเดือน ${escapeHtml(formatThaiMonthLabel(monthKey))} — นำเข้า Order ในระบบหรือกด <strong>"ดึงออเดอร์เข้าเดือนนี้"</strong>
                       </td>
                     </tr>
@@ -4039,7 +4083,8 @@
                     const oidBg = isCancel ? 'bg-yellow-300 font-bold text-rose-700' : (isMulti ? 'bg-amber-400/90 font-semibold text-slate-900' : 'bg-white text-slate-800');
                     const rowAccent = isCancel ? 'bg-yellow-200/90' : '';
                     return `
-                      <tr class="hover:bg-slate-50/70 ${rowAccent}">
+                      <tr class="hover:bg-slate-50/70 ${selectedSet.has(row.rowKey) ? 'ring-1 ring-inset ring-rose-300 bg-rose-50/40' : rowAccent}">
+                        ${isManager ? `<td class="p-1.5 border-r border-slate-200 text-center"><input type="checkbox" data-ot-select="${escapeHtml(row.rowKey)}" ${selectedSet.has(row.rowKey) ? 'checked' : ''} class="rounded cursor-pointer"></td>` : ''}
                         <td class="p-1.5 border-r border-slate-200 font-mono text-[11px] ${oidBg}">
                           <input data-otrow="${escapeHtml(row.rowKey)}" data-otfield="orderId" value="${escapeHtml(row.orderId)}" class="w-full bg-transparent px-1 py-0.5 focus:outline-none focus:bg-white rounded font-mono">
                         </td>
@@ -4099,6 +4144,29 @@
               </div>
             ` : ''}
           </div>
+
+          ${isManager && ot.confirmAction ? `
+            <div class="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/50">
+              <div class="bg-white rounded-2xl shadow-xl max-w-md w-full p-5 space-y-4">
+                <div class="flex items-center gap-2.5 text-rose-600">
+                  <i data-lucide="alert-triangle" class="w-5 h-5 shrink-0"></i>
+                  <h3 class="text-base font-bold text-slate-900">ยืนยันการเคลียร์ข้อมูลเทมเพลตออเดอร์</h3>
+                </div>
+                <p class="text-sm text-slate-600">
+                  ${ot.confirmAction.type === 'clear_pos'
+                    ? `ต้องการล้างค่า <strong>Sale Date / Receipt No. / Payment Type / POS Amount / ค่าขนส่ง</strong> จำนวน <strong>${ot.confirmAction.count} แถว</strong> ที่เลือกใช่หรือไม่? (ข้อมูล Order ID และชื่อ DA จะยังอยู่ครบ)`
+                    : ot.confirmAction.type === 'delete_selected'
+                      ? `ต้องการลบแถวที่เลือกจำนวน <strong>${ot.confirmAction.count} แถว</strong> ออกจากเทมเพลตเดือน <strong>${escapeHtml(formatThaiMonthLabel(monthKey))}</strong> ใช่หรือไม่?`
+                      : `ต้องการเคลียร์ข้อมูลทั้งหมด (<strong>${ot.confirmAction.count} แถว</strong>) ในเทมเพลตเดือน <strong>${escapeHtml(formatThaiMonthLabel(monthKey))}</strong> ใช่หรือไม่?`
+                  }
+                </p>
+                <div class="flex justify-end gap-2 pt-2">
+                  <button id="ot-confirm-cancel" class="px-4 py-2 rounded-xl border border-slate-300 text-sm text-slate-600 hover:bg-slate-50 font-medium">ยกเลิก</button>
+                  <button id="ot-confirm-exec" class="px-4 py-2 rounded-xl bg-rose-600 hover:bg-rose-700 text-white text-sm font-semibold">ยืนยันดำเนินการ</button>
+                </div>
+              </div>
+            </div>
+          ` : ''}
         </div>
       `;
     }
@@ -4216,7 +4284,12 @@
           const row = rows.find(r => r.rowKey === rk);
           if (!row) return;
           row[field] = e.target.value;
-          saveOrderTemplateMonthly(false);
+          if (field === 'remark') {
+            saveOrderTemplateMonthly(true);
+            render();
+          } else {
+            saveOrderTemplateMonthly(false);
+          }
         });
       });
 
@@ -4224,9 +4297,121 @@
         btn.addEventListener('click', () => {
           const rk = btn.getAttribute('data-otdel');
           ot.monthlyData[ot.selectedMonth] = (ot.monthlyData[ot.selectedMonth] || []).filter(r => r.rowKey !== rk);
+          ot.selectedRowKeys = (ot.selectedRowKeys || []).filter(k => k !== rk);
           saveOrderTemplateMonthly();
           render();
         });
+      });
+
+      // Manager bulk select & clear listeners
+      const selAllPage = document.getElementById('ot-select-all-page');
+      if (selAllPage) selAllPage.addEventListener('change', (e) => {
+        const checked = e.target.checked;
+        const pageKeys = Array.from(document.querySelectorAll('[data-ot-select]')).map(cb => cb.getAttribute('data-ot-select'));
+        const set = new Set(ot.selectedRowKeys || []);
+        pageKeys.forEach(k => checked ? set.add(k) : set.delete(k));
+        ot.selectedRowKeys = Array.from(set);
+        render();
+      });
+
+      document.querySelectorAll('[data-ot-select]').forEach(cb => {
+        cb.addEventListener('change', (e) => {
+          const k = cb.getAttribute('data-ot-select');
+          const set = new Set(ot.selectedRowKeys || []);
+          if (e.target.checked) set.add(k); else set.delete(k);
+          ot.selectedRowKeys = Array.from(set);
+          render();
+        });
+      });
+
+      const selAllFiltered = document.getElementById('ot-select-all-filtered');
+      if (selAllFiltered) selAllFiltered.addEventListener('click', () => {
+        const allRows = ot.monthlyData[ot.selectedMonth] || [];
+        const q = String(ot.search || '').trim().toLowerCase();
+        const filtered = allRows.filter(r => {
+          if (ot.branchFilter !== 'ALL' && r.productBranch !== ot.branchFilter) return false;
+          const hasPos = !!(r.saleDate || r.receiptNo || r.paymentType || r.posAmount !== '');
+          if (ot.posFilter === 'MAPPED' && !hasPos) return false;
+          if (ot.posFilter === 'PENDING' && hasPos) return false;
+          if (q) {
+            const hay = `${r.orderId} ${r.productBranch} ${r.branchName} ${r.da} ${r.remark} ${r.receiptNo} ${r.paymentType}`.toLowerCase();
+            if (!hay.includes(q)) return false;
+          }
+          return true;
+        });
+        ot.selectedRowKeys = filtered.map(r => r.rowKey);
+        render();
+      });
+
+      const unselAll = document.getElementById('ot-unselect-all');
+      if (unselAll) unselAll.addEventListener('click', () => { ot.selectedRowKeys = []; render(); });
+
+      const bulkClearPosBtn = document.getElementById('ot-bulk-clear-pos');
+      if (bulkClearPosBtn) bulkClearPosBtn.addEventListener('click', () => {
+        if (!(ot.selectedRowKeys || []).length) return;
+        ot.confirmAction = { type: 'clear_pos', count: ot.selectedRowKeys.length };
+        render();
+      });
+
+      const bulkDelBtn = document.getElementById('ot-bulk-delete-rows');
+      if (bulkDelBtn) bulkDelBtn.addEventListener('click', () => {
+        if (!(ot.selectedRowKeys || []).length) return;
+        ot.confirmAction = { type: 'delete_selected', count: ot.selectedRowKeys.length };
+        render();
+      });
+
+      const clearMonthBtn = document.getElementById('ot-clear-month-btn');
+      if (clearMonthBtn) clearMonthBtn.addEventListener('click', () => {
+        const cnt = (ot.monthlyData[ot.selectedMonth] || []).length;
+        if (!cnt) return;
+        ot.confirmAction = { type: 'clear_month', count: cnt };
+        render();
+      });
+
+      const confirmCancel = document.getElementById('ot-confirm-cancel');
+      if (confirmCancel) confirmCancel.addEventListener('click', () => { ot.confirmAction = null; render(); });
+
+      const confirmExec = document.getElementById('ot-confirm-exec');
+      if (confirmExec) confirmExec.addEventListener('click', () => {
+        const act = ot.confirmAction;
+        if (!act) return;
+        const rows = ot.monthlyData[ot.selectedMonth] || [];
+        const selSet = new Set(ot.selectedRowKeys || []);
+        if (act.type === 'clear_pos') {
+          let cleared = 0;
+          rows.forEach(r => {
+            if (selSet.has(r.rowKey)) {
+              r.saleDate = '';
+              r.receiptNo = '';
+              r.paymentType = '';
+              r.posAmount = '';
+              r.deliveryCost = '';
+              cleared++;
+            }
+          });
+          ot.selectedRowKeys = [];
+          ot.confirmAction = null;
+          saveOrderTemplateMonthly(true);
+          showToast(`ล้างค่า POS จำนวน ${cleared} แถวเรียบร้อยแล้ว`, 'success');
+        } else if (act.type === 'delete_selected') {
+          ot.monthlyData[ot.selectedMonth] = rows.filter(r => !selSet.has(r.rowKey));
+          ot.selectedRowKeys = [];
+          ot.confirmAction = null;
+          ot.lastSyncedMonth = ot.selectedMonth;
+          ot.lastSyncedOrderCount = state.orders.length;
+          saveOrderTemplateMonthly(true);
+          showToast(`ลบข้อมูลที่เลือกจำนวน ${act.count} แถวเรียบร้อยแล้ว`, 'success');
+        } else if (act.type === 'clear_month') {
+          ot.monthlyData[ot.selectedMonth] = [];
+          ot.selectedRowKeys = [];
+          ot.confirmAction = null;
+          ot.page = 1;
+          ot.lastSyncedMonth = ot.selectedMonth;
+          ot.lastSyncedOrderCount = state.orders.length;
+          saveOrderTemplateMonthly(true);
+          showToast(`เคลียร์ข้อมูลเทมเพลตเดือน ${formatThaiMonthLabel(ot.selectedMonth)} เรียบร้อยแล้ว`, 'success');
+        }
+        render();
       });
     }
 
