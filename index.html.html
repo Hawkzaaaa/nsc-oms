@@ -565,6 +565,9 @@
           lastSyncedOrderCount: -1,
           selectedRowKeys: [],
           confirmAction: null,
+          cloudMeta: {},
+          cloudLoadedMonths: {},
+          cloudSyncing: false,
           monthlyData: (() => {
             try { return JSON.parse(localStorage.getItem('nsc_order_template_monthly_v1') || '{}'); } catch { return {}; }
           })(),
@@ -2792,8 +2795,8 @@
               <div class="grid grid-cols-1 sm:grid-cols-3 gap-4">
                 ${visibleBranches.map(br => {
                   const brOrders = orders.filter(o => o.branch === br);
-                  const brOverdue = brOrders.filter(o => evaluateSla(o).isOverdue).length;
                   const brWait = brOrders.filter(o => o.status === 'รอหยิบสินค้า').length;
+                  const brInProgress = brOrders.filter(o => o.status === 'กำลังหยิบสินค้า (Picking)' || o.status === 'แพ็กเสร็จแล้ว (Packed)').length;
                   const brDone = brOrders.filter(o => o.status === 'ส่งมอบขนส่งแล้ว (Shipped)').length;
                   return `
                     <div class="rounded-xl border border-slate-200 p-4 bg-slate-50/70">
@@ -2803,10 +2806,10 @@
                       </div>
                       <div class="text-xs text-slate-500 mb-3">${BRANCH_LABELS[br]}</div>
                       <div class="space-y-1.5 text-xs">
-                        <div class="flex justify-between"><span>ทั้งหมด</span><span class="font-bold">${brOrders.length}</span></div>
-                        <div class="flex justify-between"><span>รอหยิบสินค้า</span><span class="font-semibold text-amber-700">${brWait}</span></div>
-                        <div class="flex justify-between"><span>เกิน SLA</span><span class="font-semibold text-tiktok-pink">${brOverdue}</span></div>
-                        <div class="flex justify-between"><span>ส่งมอบแล้ว</span><span class="font-semibold text-emerald-700">${brDone}</span></div>
+                        <div class="flex justify-between"><span>ทั้งหมด</span><span class="font-bold text-slate-900">${brOrders.length}</span></div>
+                        <div class="flex justify-between"><span>งานรอรับ</span><span class="font-semibold text-amber-700">${brWait}</span></div>
+                        <div class="flex justify-between"><span>กำลังหยิบ / แพ็ก</span><span class="font-semibold text-sky-700">${brInProgress}</span></div>
+                        <div class="flex justify-between"><span>ส่งมอบขนส่งแล้ว</span><span class="font-semibold text-emerald-700">${brDone}</span></div>
                       </div>
                     </div>
                   `;
@@ -3544,11 +3547,98 @@
     let _tcSaveTimer = null;
     let _tcSearchTimer = null;
 
-    function saveOrderTemplateMonthly(immediate = true) {
+    function formatOrderTemplateCreatedDate(isoStr) {
+      if (!isoStr) return '';
+      const d = new Date(isoStr);
+      if (isNaN(d.getTime())) return String(isoStr).slice(0, 16);
+      const dd = String(d.getDate()).padStart(2, '0');
+      const mm = String(d.getMonth() + 1).padStart(2, '0');
+      const yyyy = d.getFullYear();
+      const hh = String(d.getHours()).padStart(2, '0');
+      const min = String(d.getMinutes()).padStart(2, '0');
+      return `${dd}/${mm}/${yyyy} ${hh}:${min}`;
+    }
+
+    let _otCloudPushTimer = null;
+    let _otCloudPollInterval = null;
+
+    async function pushOrderTemplateToCloud(monthKey) {
+      if (!sbClient || !monthKey) return;
+      try {
+        const ot = state.orderTemplate;
+        const user = getCurrentUser();
+        const nowIso = new Date().toISOString();
+        const payload = {
+          monthKey,
+          updatedAt: nowIso,
+          updatedBy: user ? user.name : 'System',
+          rows: ot.monthlyData[monthKey] || []
+        };
+        const blob = new Blob([JSON.stringify(payload)], { type: 'application/json' });
+        const path = `_shared_order_template/order_template_${monthKey}.json`;
+        const { error } = await sbClient.storage.from('shipping-labels').upload(path, blob, {
+          upsert: true,
+          contentType: 'application/json',
+          cacheControl: '0'
+        });
+        if (!error) {
+          ot.cloudMeta[monthKey] = { updatedAt: nowIso, updatedBy: payload.updatedBy };
+        }
+      } catch (e) {}
+    }
+
+    async function pullOrderTemplateFromCloud(monthKey, force = false) {
+      if (!sbClient || !monthKey) return false;
+      const ot = state.orderTemplate;
+      if (ot.cloudSyncing && !force) return false;
+      ot.cloudSyncing = true;
+      try {
+        const path = `_shared_order_template/order_template_${monthKey}.json`;
+        const { data, error } = await sbClient.storage.from('shipping-labels').download(path);
+        if (!error && data) {
+          const txt = await data.text();
+          const parsed = JSON.parse(txt);
+          if (parsed && Array.isArray(parsed.rows)) {
+            const prevUpdated = ot.cloudMeta[monthKey] ? ot.cloudMeta[monthKey].updatedAt : '';
+            const changed = force || parsed.updatedAt !== prevUpdated || !ot.cloudLoadedMonths[monthKey];
+            ot.cloudMeta[monthKey] = { updatedAt: parsed.updatedAt || '', updatedBy: parsed.updatedBy || '' };
+            ot.cloudLoadedMonths[monthKey] = true;
+            if (changed) {
+              ot.monthlyData[monthKey] = parsed.rows;
+              ot.lastSyncedMonth = '';
+              try {
+                localStorage.setItem(ORDER_TEMPLATE_STORAGE_KEY, JSON.stringify(ot.monthlyData || {}));
+              } catch (e) {}
+              syncOrdersToOrderTemplate(monthKey, false, false);
+              ot.lastSyncedMonth = monthKey;
+              ot.lastSyncedOrderCount = state.orders.length;
+              if (state.activeView === 'reports' && state.reportSubTab === 'order_template') {
+                render();
+              }
+              return true;
+            }
+          }
+        } else {
+          ot.cloudLoadedMonths[monthKey] = true;
+        }
+      } catch (e) {
+        ot.cloudLoadedMonths[monthKey] = true;
+      } finally {
+        ot.cloudSyncing = false;
+      }
+      return false;
+    }
+
+    function saveOrderTemplateMonthly(immediate = true, syncCloud = true) {
+      const monthKey = state.orderTemplate.selectedMonth;
       const doSave = () => {
         try {
           localStorage.setItem(ORDER_TEMPLATE_STORAGE_KEY, JSON.stringify(state.orderTemplate.monthlyData || {}));
         } catch (e) {}
+        if (syncCloud && sbClient) {
+          clearTimeout(_otCloudPushTimer);
+          _otCloudPushTimer = setTimeout(() => pushOrderTemplateToCloud(monthKey), immediate ? 50 : 500);
+        }
       };
       if (immediate) {
         clearTimeout(_otSaveTimer);
@@ -3601,19 +3691,27 @@
       return '';
     }
 
-    function syncOrdersToOrderTemplate(monthKey, showFeedback = false) {
+    function syncOrdersToOrderTemplate(monthKey, showFeedback = false, pushCloudIfChanged = true) {
       const ot = state.orderTemplate;
       if (!ot.monthlyData[monthKey]) ot.monthlyData[monthKey] = [];
       const rows = ot.monthlyData[monthKey];
-      // Clean any 8-digit date string (e.g. 20261215) mistakenly saved in DA earlier and backfill real actor name
+      // Clean any 8-digit date string in DA and backfill real actor name & createdDate
       const orderByCleanId = new Map((state.orders || []).map(o => [cleanSprintOrderNo(o.id), o]));
+      let repairedAny = false;
       rows.forEach(r => {
+        const matchedOrd = orderByCleanId.get(cleanSprintOrderNo(r.orderId));
         const curDa = String(r.da || '').trim();
         const isBadDateDa = /^\d{8}$/.test(curDa) || /^\d{2}\.\d{2}\.\d{4}$/.test(curDa);
         if (!curDa || isBadDateDa) {
-          const matchedOrd = orderByCleanId.get(cleanSprintOrderNo(r.orderId));
           const realActor = matchedOrd ? getOrderActorName(matchedOrd) : '';
-          r.da = realActor || '';
+          if (r.da !== (realActor || '')) {
+            r.da = realActor || '';
+            repairedAny = true;
+          }
+        }
+        if (!r.createdDate && matchedOrd && matchedOrd.createdAt) {
+          r.createdDate = formatOrderTemplateCreatedDate(matchedOrd.createdAt);
+          repairedAny = true;
         }
       });
       const existingByRowKey = new Map(rows.map(r => [r.rowKey, r]));
@@ -3645,6 +3743,7 @@
             if (!existing) {
               rows.push({
                 rowKey: rKey,
+                createdDate: formatOrderTemplateCreatedDate(o.createdAt),
                 orderId: cleanId,
                 productPrice: itemPrice,
                 shippingFee: shipAmt,
@@ -3673,6 +3772,7 @@
           if (!existing) {
             rows.push({
               rowKey: rKey,
+              createdDate: formatOrderTemplateCreatedDate(o.createdAt),
               orderId: cleanId,
               productPrice: priceVal,
               shippingFee: finShip,
@@ -3696,7 +3796,7 @@
         }
       });
 
-      saveOrderTemplateMonthly();
+      saveOrderTemplateMonthly(true, pushCloudIfChanged && (addedCount > 0 || repairedAny));
       if (showFeedback) {
         showToast(addedCount > 0 ? `ดึงออเดอร์ใหม่เข้าเดือน ${formatThaiMonthLabel(monthKey)} เพิ่ม ${addedCount} แถวแล้ว` : `ข้อมูลเดือน ${formatThaiMonthLabel(monthKey)} เป็นปัจจุบันแล้ว (ทั้งหมด ${rows.length} แถว)`, 'success');
       }
@@ -3834,10 +3934,11 @@
         showToast('ยังไม่มีข้อมูลออเดอร์ในเดือนที่เลือกสำหรับส่งออก', 'warning');
         return;
       }
-      const headers = ['Order ID', 'ราคาสินค้า', 'ค่าจัดส่ง', 'สินค้า', 'DA', 'Branch', 'หมายเหตุ', 'Sale Date', 'Receipt No.', 'Payment Type', 'POS Amount', 'ค่าขนส่ง'];
+      const headers = ['วันที่สร้าง Order', 'Order ID', 'ราคาสินค้า', 'ค่าจัดส่ง', 'สินค้า', 'DA', 'Branch', 'หมายเหตุ', 'Sale Date', 'Receipt No.', 'Payment Type', 'POS Amount', 'ค่าขนส่ง'];
       const aoa = [headers];
       rows.forEach(r => {
         aoa.push([
+          String(r.createdDate || ''),
           String(r.orderId || ''),
           r.productPrice !== '' && r.productPrice !== undefined ? Number(r.productPrice) : '',
           r.shippingFee !== '' && r.shippingFee !== undefined ? Number(r.shippingFee) : 0,
@@ -3854,9 +3955,9 @@
       });
 
       const ws = XLSX.utils.aoa_to_sheet(aoa);
-      // Force Text format on Order ID (col 0), Sale Date (col 7), Receipt No. (col 8)
+      // Force Text format on Created Date (col 0), Order ID (col 1), Sale Date (col 8), Receipt No. (col 9)
       for (let r = 1; r < aoa.length; r++) {
-        [0, 7, 8].forEach(c => {
+        [0, 1, 8, 9].forEach(c => {
           const ref = XLSX.utils.encode_cell({ r, c });
           if (ws[ref] && ws[ref].v !== '') {
             ws[ref].t = 's';
@@ -3866,7 +3967,7 @@
         });
       }
       ws['!cols'] = [
-        { wch: 22 }, { wch: 13 }, { wch: 11 }, { wch: 10 }, { wch: 10 }, { wch: 24 },
+        { wch: 18 }, { wch: 22 }, { wch: 13 }, { wch: 11 }, { wch: 10 }, { wch: 10 }, { wch: 24 },
         { wch: 28 }, { wch: 13 }, { wch: 15 }, { wch: 14 }, { wch: 14 }, { wch: 12 }
       ];
       const wb = XLSX.utils.book_new();
@@ -3881,14 +3982,19 @@
       const curUser = getCurrentUser();
       const isManager = curUser && curUser.role === ROLES.MANAGER;
       const monthKey = ot.selectedMonth;
-      // Auto-sync when switching month, when order count changes, or once to backfill blank DA names
-      const hasBlankDa = (ot.monthlyData[monthKey] || []).some(r => !r.da || /^\d{8}$/.test(String(r.da).trim()));
-      if (ot.lastSyncedMonth !== monthKey || ot.lastSyncedOrderCount !== state.orders.length || (hasBlankDa && !ot._daBackfilled)) {
-        syncOrdersToOrderTemplate(monthKey, false);
+      // Pull latest shared cloud version for this month so every user sees latest updates
+      if (sbClient && !ot.cloudLoadedMonths[monthKey] && !ot.cloudSyncing) {
+        pullOrderTemplateFromCloud(monthKey, false);
+      }
+      // Auto-sync when switching month, when order count changes, or once to backfill blank DA / createdDate
+      const hasNeedsBackfill = (ot.monthlyData[monthKey] || []).some(r => !r.da || !r.createdDate || /^\d{8}$/.test(String(r.da).trim()));
+      if (ot.lastSyncedMonth !== monthKey || ot.lastSyncedOrderCount !== state.orders.length || (hasNeedsBackfill && !ot._daBackfilled)) {
+        syncOrdersToOrderTemplate(monthKey, false, false);
         ot.lastSyncedMonth = monthKey;
         ot.lastSyncedOrderCount = state.orders.length;
         ot._daBackfilled = true;
       }
+      const cloudInfo = ot.cloudMeta && ot.cloudMeta[monthKey];
 
       const allRows = ot.monthlyData[monthKey] || [];
       // Count Order IDs to highlight multi-item orders in orange (matching reference image)
@@ -3939,6 +4045,7 @@
               <div class="flex flex-wrap items-center gap-2">
                 <h1 class="text-2xl font-bold text-slate-900">เทมเพลตออเดอร์ (Order Template)</h1>
                 <span class="px-2.5 py-0.5 rounded-full text-[11px] font-semibold bg-cyan-100 text-cyan-800">บันทึกแยกเดือน/ปี · ${escapeHtml(formatThaiMonthLabel(monthKey))}</span>
+                ${cloudInfo && cloudInfo.updatedAt ? `<span class="px-2.5 py-0.5 rounded-full text-[11px] font-medium bg-emerald-50 text-emerald-700 border border-emerald-200">ซิงก์ล่าสุด: ${escapeHtml(formatOrderTemplateCreatedDate(cloudInfo.updatedAt))}${cloudInfo.updatedBy ? ' โดย ' + escapeHtml(cloudInfo.updatedBy) : ''}</span>` : ''}
               </div>
               <p class="text-sm text-slate-500 mt-0.5">ดึง Order ID และรายละเอียดจากระบบอัตโนมัติ พร้อมอัปโหลดไฟล์ Excel เพื่อแมป Sale Date / Receipt No. / Payment Type / POS Amount ภายหลัง</p>
             </div>
@@ -4055,6 +4162,7 @@
                 <thead>
                   <tr class="border-b border-slate-300 font-bold text-center">
                     ${isManager ? `<th class="p-2 bg-slate-900 text-white border-r border-slate-700 w-9 text-center"><input id="ot-select-all-page" type="checkbox" ${allPageSelected ? 'checked' : ''} class="rounded cursor-pointer" title="เลือกทั้งหมดในหน้านี้"></th>` : ''}
+                    <th class="p-2 bg-slate-800 text-white border-r border-slate-700 w-32">วันที่สร้าง Order</th>
                     <th class="p-2 bg-slate-900 text-white border-r border-slate-700 w-44">Order ID</th>
                     <th class="p-2 bg-yellow-300 text-slate-900 border-r border-slate-300 w-24">ราคาสินค้า</th>
                     <th class="p-2 bg-yellow-300 text-slate-900 border-r border-slate-300 w-20">ค่าจัดส่ง</th>
@@ -4073,7 +4181,7 @@
                 <tbody class="divide-y divide-slate-200">
                   ${filteredRows.length === 0 ? `
                     <tr>
-                      <td colspan="${isManager ? 14 : 13}" class="p-8 text-center text-slate-400">
+                      <td colspan="${isManager ? 15 : 14}" class="p-8 text-center text-slate-400">
                         ยังไม่มีรายการออเดอร์ในเดือน ${escapeHtml(formatThaiMonthLabel(monthKey))} — นำเข้า Order ในระบบหรือกด <strong>"ดึงออเดอร์เข้าเดือนนี้"</strong>
                       </td>
                     </tr>
@@ -4085,6 +4193,7 @@
                     return `
                       <tr class="hover:bg-slate-50/70 ${selectedSet.has(row.rowKey) ? 'ring-1 ring-inset ring-rose-300 bg-rose-50/40' : rowAccent}">
                         ${isManager ? `<td class="p-1.5 border-r border-slate-200 text-center"><input type="checkbox" data-ot-select="${escapeHtml(row.rowKey)}" ${selectedSet.has(row.rowKey) ? 'checked' : ''} class="rounded cursor-pointer"></td>` : ''}
+                        <td class="p-1.5 border-r border-slate-200 text-center font-mono text-[11px] text-slate-600 whitespace-nowrap">${escapeHtml(row.createdDate || '-')}</td>
                         <td class="p-1.5 border-r border-slate-200 font-mono text-[11px] ${oidBg}">
                           <input data-otrow="${escapeHtml(row.rowKey)}" data-otfield="orderId" value="${escapeHtml(row.orderId)}" class="w-full bg-transparent px-1 py-0.5 focus:outline-none focus:bg-white rounded font-mono">
                         </td>
@@ -4194,10 +4303,22 @@
       });
 
       const syncBtn = document.getElementById('ot-sync-orders-btn');
-      if (syncBtn) syncBtn.addEventListener('click', () => {
-        syncOrdersToOrderTemplate(ot.selectedMonth, true);
+      if (syncBtn) syncBtn.addEventListener('click', async () => {
+        if (sbClient) await pullOrderTemplateFromCloud(ot.selectedMonth, true);
+        syncOrdersToOrderTemplate(ot.selectedMonth, true, true);
         render();
       });
+
+      // Keep shared Order Template fresh every 20s across all users when idle on this tab
+      if (!_otCloudPollInterval && sbClient) {
+        _otCloudPollInterval = setInterval(() => {
+          if (state.activeView === 'reports' && state.reportSubTab === 'order_template') {
+            const activeEl = document.activeElement;
+            const isTyping = activeEl && (activeEl.tagName === 'INPUT' || activeEl.tagName === 'TEXTAREA' || activeEl.tagName === 'SELECT');
+            if (!isTyping) pullOrderTemplateFromCloud(state.orderTemplate.selectedMonth, false);
+          }
+        }, 20000);
+      }
 
       const exportBtn = document.getElementById('ot-export-excel-btn');
       if (exportBtn) exportBtn.addEventListener('click', () => {
@@ -4258,6 +4379,7 @@
         if (!ot.monthlyData[ot.selectedMonth]) ot.monthlyData[ot.selectedMonth] = [];
         ot.monthlyData[ot.selectedMonth].unshift({
           rowKey: 'manual_' + Date.now() + '_' + Math.random().toString(36).slice(2, 6),
+          createdDate: formatOrderTemplateCreatedDate(new Date().toISOString()),
           orderId: '',
           productPrice: 0,
           shippingFee: 0,
@@ -8116,6 +8238,9 @@
             if (subTab) state.reportSubTab = subTab;
             state.reportsNavOpen = true;
             state.sprintNavOpen = false;
+            if (state.reportSubTab === 'order_template' && sbClient) {
+              pullOrderTemplateFromCloud(state.orderTemplate.selectedMonth, true);
+            }
           } else {
             state.sprintNavOpen = false;
             state.reportsNavOpen = false;
