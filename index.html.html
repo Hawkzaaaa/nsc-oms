@@ -122,6 +122,21 @@
       }
       .no-print { display: none !important; }
     }
+  
+    @keyframes slaBranchBlink {
+      0%, 100% {
+        border-color: #ef4444;
+        box-shadow: 0 0 0 0 rgba(239, 68, 68, 0.55);
+      }
+      50% {
+        border-color: #fca5a5;
+        box-shadow: 0 0 0 5px rgba(239, 68, 68, 0.18);
+      }
+    }
+    .sla-branch-blink {
+      border: 2px solid #ef4444 !important;
+      animation: slaBranchBlink 1.1s ease-in-out infinite;
+    }
   </style>
 </head>
 <body class="min-h-screen antialiased">
@@ -565,7 +580,9 @@
           lastSyncedOrderCount: -1,
           selectedRowKeys: [],
           confirmAction: null,
-          cloudMeta: {},
+          cloudMeta: (() => {
+            try { return JSON.parse(localStorage.getItem('nsc_order_template_meta_v1') || '{}'); } catch { return {}; }
+          })(),
           cloudLoadedMonths: {},
           cloudSyncing: false,
           monthlyData: (() => {
@@ -2805,7 +2822,7 @@
                   const brInProgress = brOrders.filter(o => o.status === 'กำลังหยิบสินค้า (Picking)' || o.status === 'แพ็กเสร็จแล้ว (Packed)').length;
                   const brDone = brOrders.filter(o => o.status === 'ส่งมอบขนส่งแล้ว (Shipped)').length;
                   return `
-                    <div class="rounded-xl border border-slate-200 p-4 bg-slate-50/70">
+                    <div class="rounded-xl p-4 ${brOverdue > 0 ? 'sla-branch-blink bg-rose-50/40' : 'border border-slate-200 bg-slate-50/70'}">
                       <div class="flex items-center justify-between mb-2">
                         <span class="font-bold text-slate-900">${br}</span>
                         <button data-branch-jump="${br}" class="text-xs text-tiktok-pink hover:underline font-medium">ดูงานสาขานี้</button>
@@ -3569,7 +3586,7 @@
     let _otCloudPollInterval = null;
 
     async function pushOrderTemplateToCloud(monthKey) {
-      if (!sbClient || !monthKey) return;
+      if (!sbClient || !monthKey) return false;
       try {
         const ot = state.orderTemplate;
         const user = getCurrentUser();
@@ -3582,14 +3599,37 @@
           deletedRowKeys: ot.deletedByMonth[monthKey] || []
         };
         ot.cloudMeta[monthKey] = { updatedAt: nowIso, updatedBy: payload.updatedBy };
+        try { localStorage.setItem('nsc_order_template_meta_v1', JSON.stringify(ot.cloudMeta || {})); } catch (e) {}
+
         const blob = new Blob([JSON.stringify(payload)], { type: 'application/json' });
         const path = `_shared_order_template/order_template_${monthKey}.json`;
-        await sbClient.storage.from('shipping-labels').upload(path, blob, {
+        let { error } = await sbClient.storage.from('shipping-labels').upload(path, blob, {
           upsert: true,
           contentType: 'application/json',
           cacheControl: '0'
         });
-      } catch (e) {}
+        if (error) {
+          // Fallback when Supabase Storage bucket allows DELETE + INSERT but not UPDATE (upsert)
+          await sbClient.storage.from('shipping-labels').remove([path]);
+          const retry = await sbClient.storage.from('shipping-labels').upload(path, blob, {
+            upsert: false,
+            contentType: 'application/json',
+            cacheControl: '0'
+          });
+          error = retry.error;
+        }
+        if (error) {
+          console.warn('Order Template cloud sync error:', error.message || error);
+          return false;
+        }
+        if (state.activeView === 'reports' && state.reportSubTab === 'order_template') {
+          const badgeEl = document.getElementById('ot-cloud-sync-badge');
+          if (badgeEl) badgeEl.textContent = `ซิงก์ล่าสุด: ${formatOrderTemplateCreatedDate(nowIso)} โดย ${payload.updatedBy}`;
+        }
+        return true;
+      } catch (e) {
+        return false;
+      }
     }
 
     async function pullOrderTemplateFromCloud(monthKey, force = false) {
@@ -3604,12 +3644,13 @@
           const txt = await data.text();
           const parsed = JSON.parse(txt);
           if (parsed && Array.isArray(parsed.rows)) {
-            const prevUpdated = ot.cloudMeta[monthKey] ? ot.cloudMeta[monthKey].updatedAt : '';
-            if (prevUpdated && parsed.updatedAt && parsed.updatedAt < prevUpdated) {
+            const localUpdated = ot.cloudMeta[monthKey] ? ot.cloudMeta[monthKey].updatedAt : '';
+            // Never overwrite newer local edits/deletes with an older cloud snapshot
+            if (localUpdated && parsed.updatedAt && parsed.updatedAt <= localUpdated) {
               ot.cloudLoadedMonths[monthKey] = true;
               return false;
             }
-            const changed = force || parsed.updatedAt !== prevUpdated || !ot.cloudLoadedMonths[monthKey];
+            const changed = parsed.updatedAt !== localUpdated || !ot.cloudLoadedMonths[monthKey];
             ot.cloudMeta[monthKey] = { updatedAt: parsed.updatedAt || '', updatedBy: parsed.updatedBy || '' };
             ot.cloudLoadedMonths[monthKey] = true;
             if (changed) {
@@ -3621,6 +3662,7 @@
               try {
                 localStorage.setItem(ORDER_TEMPLATE_STORAGE_KEY, JSON.stringify(ot.monthlyData || {}));
                 localStorage.setItem('nsc_order_template_deleted_v1', JSON.stringify(ot.deletedByMonth || {}));
+                localStorage.setItem('nsc_order_template_meta_v1', JSON.stringify(ot.cloudMeta || {}));
               } catch (e) {}
               syncOrdersToOrderTemplate(monthKey, false, false);
               ot.lastSyncedMonth = monthKey;
@@ -3643,11 +3685,17 @@
     }
 
     function saveOrderTemplateMonthly(immediate = true, syncCloud = true) {
-      const monthKey = state.orderTemplate.selectedMonth;
+      const ot = state.orderTemplate;
+      const monthKey = ot.selectedMonth;
       const doSave = () => {
+        if (syncCloud) {
+          const user = getCurrentUser();
+          ot.cloudMeta[monthKey] = { updatedAt: new Date().toISOString(), updatedBy: user ? user.name : 'System' };
+        }
         try {
-          localStorage.setItem(ORDER_TEMPLATE_STORAGE_KEY, JSON.stringify(state.orderTemplate.monthlyData || {}));
-          localStorage.setItem('nsc_order_template_deleted_v1', JSON.stringify(state.orderTemplate.deletedByMonth || {}));
+          localStorage.setItem(ORDER_TEMPLATE_STORAGE_KEY, JSON.stringify(ot.monthlyData || {}));
+          localStorage.setItem('nsc_order_template_deleted_v1', JSON.stringify(ot.deletedByMonth || {}));
+          localStorage.setItem('nsc_order_template_meta_v1', JSON.stringify(ot.cloudMeta || {}));
         } catch (e) {}
         if (syncCloud && sbClient) {
           clearTimeout(_otCloudPushTimer);
@@ -4062,7 +4110,7 @@
               <div class="flex flex-wrap items-center gap-2">
                 <h1 class="text-2xl font-bold text-slate-900">เทมเพลตออเดอร์ (Order Template)</h1>
                 <span class="px-2.5 py-0.5 rounded-full text-[11px] font-semibold bg-cyan-100 text-cyan-800">บันทึกแยกเดือน/ปี · ${escapeHtml(formatThaiMonthLabel(monthKey))}</span>
-                ${cloudInfo && cloudInfo.updatedAt ? `<span class="px-2.5 py-0.5 rounded-full text-[11px] font-medium bg-emerald-50 text-emerald-700 border border-emerald-200">ซิงก์ล่าสุด: ${escapeHtml(formatOrderTemplateCreatedDate(cloudInfo.updatedAt))}${cloudInfo.updatedBy ? ' โดย ' + escapeHtml(cloudInfo.updatedBy) : ''}</span>` : ''}
+                ${cloudInfo && cloudInfo.updatedAt ? `<span id="ot-cloud-sync-badge" class="px-2.5 py-0.5 rounded-full text-[11px] font-medium bg-emerald-50 text-emerald-700 border border-emerald-200">ซิงก์ล่าสุด: ${escapeHtml(formatOrderTemplateCreatedDate(cloudInfo.updatedAt))}${cloudInfo.updatedBy ? ' โดย ' + escapeHtml(cloudInfo.updatedBy) : ''}</span>` : ''}
               </div>
               <p class="text-sm text-slate-500 mt-0.5">ดึง Order ID และรายละเอียดจากระบบอัตโนมัติ พร้อมอัปโหลดไฟล์ Excel เพื่อแมป Sale Date / Receipt No. / Payment Type / POS Amount ภายหลัง</p>
             </div>
