@@ -548,7 +548,47 @@
         deleteUserConfirmId: null,
         expandedOrderGroups: {},
         skuImageMap: {},
-        sprintNavOpen: true,
+        sprintNavOpen: false,
+        reportsNavOpen: false,
+        reportSubTab: 'sla',
+        orderTemplate: {
+          selectedMonth: (() => {
+            const d = new Date();
+            return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`;
+          })(),
+          branchFilter: 'ALL',
+          posFilter: 'ALL',
+          search: '',
+          monthlyData: (() => {
+            try { return JSON.parse(localStorage.getItem('nsc_order_template_monthly_v1') || '{}'); } catch { return {}; }
+          })(),
+          lastUploadSummary: ''
+        },
+        tiktokCases: {
+          selectedMonth: (() => {
+            const d = new Date();
+            return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`;
+          })(),
+          branchFilter: 'ALL',
+          statusFilter: 'ALL',
+          search: '',
+          draft: {
+            date: new Date().toISOString().slice(0, 10),
+            orderNo: '',
+            customerAccount: '',
+            productPrice: '',
+            productName: '',
+            details: '',
+            krtKnj: '',
+            branch: '',
+            daName: '',
+            status: 'อยู่ระหว่างดำเนินการ',
+            remark: ''
+          },
+          monthlyData: (() => {
+            try { return JSON.parse(localStorage.getItem('nsc_tiktok_cases_monthly_v1') || '{}'); } catch { return {}; }
+          })()
+        },
         sprintBooking: {
           subTab: 'outbound',
           mode: '1by1',
@@ -2441,7 +2481,11 @@
           { id: 'sprint_booking', subTab: 'return', label: 'รับสินค้ากลับ', icon: 'rotate-ccw' }
         ] },
         { id: 'chat', label: 'แชทงาน', icon: 'message-square', show: true, badge: getTotalUnreadChatCount(user) },
-        { id: 'reports', label: 'รายงาน', icon: 'bar-chart-3', show: canUser('VIEW_REPORTS') },
+        { id: 'reports', label: 'รายงาน', icon: 'bar-chart-3', show: canUser('VIEW_REPORTS'), children: [
+          { id: 'reports', subTab: 'sla', label: 'รายงานประสิทธิภาพ & SLA', icon: 'activity' },
+          { id: 'reports', subTab: 'order_template', label: 'เทมเพลตออเดอร์', icon: 'table-2' },
+          { id: 'reports', subTab: 'tiktok_cases', label: 'รวมเคส TikTok', icon: 'clipboard-list' }
+        ] },
         { id: 'users', label: 'ตั้งค่าผู้ใช้', icon: 'users', show: canUser('MANAGE_USERS') }
       ].filter(i => i.show);
 
@@ -2464,21 +2508,24 @@
           </div>
 
           <nav class="flex-1 p-3 space-y-1 overflow-y-auto">
-            ${navItems.map(item => item.children ? `
+            ${navItems.map(item => item.children ? (() => {
+              const isOpen = state.activeView === item.id && (item.id === 'sprint_booking' ? state.sprintNavOpen : state.reportsNavOpen);
+              const curSub = item.id === 'sprint_booking' ? (state.sprintBooking.subTab || 'outbound') : (state.reportSubTab || 'sla');
+              return `
               <div class="space-y-1">
                 <button data-nav-toggle="${item.id}" class="w-full flex items-center justify-between gap-2 px-3.5 py-2.5 rounded-xl text-sm font-medium transition ${state.activeView === item.id ? 'bg-tiktok-muted text-white' : 'text-slate-300 hover:bg-tiktok-muted hover:text-white'}">
                   <span class="flex items-center gap-3 min-w-0">
                     <i data-lucide="${item.icon}" class="w-4 h-4 shrink-0"></i>
                     <span class="truncate">${item.label}</span>
                   </span>
-                  <i data-lucide="${state.sprintNavOpen ? 'chevron-down' : 'chevron-right'}" class="w-4 h-4 shrink-0 text-slate-400"></i>
+                  <i data-lucide="${isOpen ? 'chevron-down' : 'chevron-right'}" class="w-4 h-4 shrink-0 text-slate-400"></i>
                 </button>
-                ${state.sprintNavOpen ? `
+                ${isOpen ? `
                   <div class="pl-4 space-y-1">
                     ${item.children.map(sub => {
-                      const isSubActive = state.activeView === sub.id && (state.sprintBooking.subTab || 'outbound') === sub.subTab;
+                      const isSubActive = state.activeView === sub.id && curSub === sub.subTab;
                       return `
-                        <button data-nav="${sub.id}" data-sprint-subtab="${sub.subTab}" class="w-full flex items-center gap-2.5 px-3 py-2 rounded-xl text-xs font-medium transition ${isSubActive ? 'bg-tiktok-pink text-white shadow-sm' : 'text-slate-300 hover:bg-tiktok-muted hover:text-white'}">
+                        <button data-nav="${sub.id}" data-subtab="${sub.subTab}" class="w-full flex items-center gap-2.5 px-3 py-2 rounded-xl text-xs font-medium transition ${isSubActive ? 'bg-tiktok-pink text-white shadow-sm' : 'text-slate-300 hover:bg-tiktok-muted hover:text-white'}">
                           <i data-lucide="${sub.icon}" class="w-3.5 h-3.5 shrink-0"></i>
                           <span class="truncate">${sub.label}</span>
                         </button>
@@ -2486,8 +2533,8 @@
                     }).join('')}
                   </div>
                 ` : ''}
-              </div>
-            ` : `
+              </div>`;
+            })() : `
               <button data-nav="${item.id}" class="w-full flex items-center justify-between gap-2 px-3.5 py-2.5 rounded-xl text-sm font-medium transition ${state.activeView === item.id ? 'bg-tiktok-pink text-white shadow-sm' : 'text-slate-300 hover:bg-tiktok-muted hover:text-white'}">
                 <span class="flex items-center gap-3 min-w-0">
                   <i data-lucide="${item.icon}" class="w-4 h-4 shrink-0"></i>
@@ -2518,21 +2565,24 @@
                 <button id="close-mobile-nav" class="p-1.5 rounded-lg hover:bg-tiktok-muted"><i data-lucide="x" class="w-5 h-5"></i></button>
               </div>
               <nav class="flex-1 p-3 space-y-1 overflow-y-auto">
-                ${navItems.map(item => item.children ? `
+                ${navItems.map(item => item.children ? (() => {
+                  const isOpen = state.activeView === item.id && (item.id === 'sprint_booking' ? state.sprintNavOpen : state.reportsNavOpen);
+                  const curSub = item.id === 'sprint_booking' ? (state.sprintBooking.subTab || 'outbound') : (state.reportSubTab || 'sla');
+                  return `
                   <div class="space-y-1">
                     <button data-nav-toggle="${item.id}" class="w-full flex items-center justify-between gap-2 px-3.5 py-2.5 rounded-xl text-sm font-medium ${state.activeView === item.id ? 'bg-tiktok-muted text-white' : 'text-slate-300 hover:bg-tiktok-muted'}">
                       <span class="flex items-center gap-3 min-w-0">
                         <i data-lucide="${item.icon}" class="w-4 h-4 shrink-0"></i>
                         <span class="truncate">${item.label}</span>
                       </span>
-                      <i data-lucide="${state.sprintNavOpen ? 'chevron-down' : 'chevron-right'}" class="w-4 h-4 shrink-0 text-slate-400"></i>
+                      <i data-lucide="${isOpen ? 'chevron-down' : 'chevron-right'}" class="w-4 h-4 shrink-0 text-slate-400"></i>
                     </button>
-                    ${state.sprintNavOpen ? `
+                    ${isOpen ? `
                       <div class="pl-4 space-y-1">
                         ${item.children.map(sub => {
-                          const isSubActive = state.activeView === sub.id && (state.sprintBooking.subTab || 'outbound') === sub.subTab;
+                          const isSubActive = state.activeView === sub.id && curSub === sub.subTab;
                           return `
-                            <button data-nav="${sub.id}" data-sprint-subtab="${sub.subTab}" class="w-full flex items-center gap-2.5 px-3 py-2 rounded-xl text-xs font-medium ${isSubActive ? 'bg-tiktok-pink text-white' : 'text-slate-300 hover:bg-tiktok-muted'}">
+                            <button data-nav="${sub.id}" data-subtab="${sub.subTab}" class="w-full flex items-center gap-2.5 px-3 py-2 rounded-xl text-xs font-medium ${isSubActive ? 'bg-tiktok-pink text-white' : 'text-slate-300 hover:bg-tiktok-muted'}">
                               <i data-lucide="${sub.icon}" class="w-3.5 h-3.5 shrink-0"></i>
                               <span class="truncate">${sub.label}</span>
                             </button>
@@ -2540,8 +2590,8 @@
                         }).join('')}
                       </div>
                     ` : ''}
-                  </div>
-                ` : `
+                  </div>`;
+                })() : `
                   <button data-nav="${item.id}" class="w-full flex items-center justify-between gap-2 px-3.5 py-2.5 rounded-xl text-sm font-medium ${state.activeView === item.id ? 'bg-tiktok-pink text-white' : 'text-slate-300 hover:bg-tiktok-muted'}">
                     <span class="flex items-center gap-3 min-w-0">
                       <i data-lucide="${item.icon}" class="w-4 h-4 shrink-0"></i>
@@ -2574,7 +2624,7 @@
 
       attachEventListeners();
       renderModals();
-      if (state.activeView === 'reports') {
+      if (state.activeView === 'reports' && (state.reportSubTab || 'sla') === 'sla') {
         initReportCharts();
       }
       if (window.lucide) lucide.createIcons();
@@ -3457,7 +3507,1163 @@
       }
     }
 
+    // =========================================================================
+    // ORDER TEMPLATE MONTHLY LEDGER (Auto-sync Orders + POS Excel Auto-Mapping)
+    // =========================================================================
+    const ORDER_TEMPLATE_STORAGE_KEY = 'nsc_order_template_monthly_v1';
+    const ORDER_TEMPLATE_SHORT_BRANCH = {
+      'CL': 'CL',
+      'CO': 'CO',
+      'Sub Store_CO': 'CO WH',
+      'LP': 'LP',
+      'PK': 'PK',
+      'R9': 'R9',
+      'WH PVL': 'WH PVL'
+    };
+    const ORDER_TEMPLATE_FULL_BRANCH = {
+      'CL': 'CDS - Chidlom',
+      'CO': 'CDS - CentralWorld',
+      'Sub Store_CO': 'CDS - WH (Warehouse)',
+      'LP': 'CDS - Ladprao',
+      'PK': 'CDS - Pinklao',
+      'R9': 'RBS - Rama 9',
+      'WH PVL': 'CDS - WH PVL'
+    };
+
+    function saveOrderTemplateMonthly() {
+      try {
+        localStorage.setItem(ORDER_TEMPLATE_STORAGE_KEY, JSON.stringify(state.orderTemplate.monthlyData || {}));
+      } catch (e) {}
+    }
+
+    function getOrderMonthKey(isoStr) {
+      const d = isoStr ? new Date(isoStr) : new Date();
+      if (isNaN(d.getTime())) {
+        const now = new Date();
+        return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`;
+      }
+      return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`;
+    }
+
+    function formatThaiMonthLabel(ym) {
+      if (!ym || !/^\d{4}-\d{2}$/.test(ym)) return ym || '-';
+      const [y, m] = ym.split('-');
+      const months = ['ม.ค.', 'ก.พ.', 'มี.ค.', 'เม.ย.', 'พ.ค.', 'มิ.ย.', 'ก.ค.', 'ส.ค.', 'ก.ย.', 'ต.ค.', 'พ.ย.', 'ธ.ค.'];
+      return `${months[parseInt(m, 10) - 1] || m} ${y}`;
+    }
+
+    function formatTemplateMoney(val) {
+      if (val === '' || val === null || val === undefined) return '';
+      const num = Number(String(val).replace(/,/g, ''));
+      if (isNaN(num)) return String(val);
+      return num.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+    }
+
+    function syncOrdersToOrderTemplate(monthKey, showFeedback = false) {
+      const ot = state.orderTemplate;
+      if (!ot.monthlyData[monthKey]) ot.monthlyData[monthKey] = [];
+      const rows = ot.monthlyData[monthKey];
+      const existingByRowKey = new Map(rows.map(r => [r.rowKey, r]));
+
+      const visible = getVisibleOrders();
+      const monthOrders = visible.filter(o => getOrderMonthKey(o.createdAt) === monthKey);
+      let addedCount = 0;
+
+      monthOrders.forEach(o => {
+        const cleanId = cleanSprintOrderNo(o.id);
+        const isCancelled = (o.status === STATUS.CANCELLED) || (o.cancelRequest && o.cancelRequest.status === 'approved');
+        const shortBr = ORDER_TEMPLATE_SHORT_BRANCH[o.branch] || o.branch || '';
+        const fullBr = ORDER_TEMPLATE_FULL_BRANCH[o.branch] || o.branch || '';
+        const items = Array.isArray(o.items) && o.items.length > 0 ? o.items : null;
+        const finShip = Number(o.financials?.shippingAfter || 0);
+
+        if (items && items.length > 1) {
+          const rawItemsSum = items.reduce((s, it) => s + ((Number(it.price) || 0) * (Number(it.qty) || 1)), 0);
+          const targetSubtotal = Number(o.financials?.subtotalAfter || o.financials?.orderTotal || rawItemsSum || 0);
+          items.forEach((it, idx) => {
+            const rKey = `${cleanId}#${idx}`;
+            const lineRaw = (Number(it.price) || 0) * (Number(it.qty) || 1);
+            const itemPrice = rawItemsSum > 0 && targetSubtotal > 0
+              ? Math.round((lineRaw / rawItemsSum) * targetSubtotal * 100) / 100
+              : lineRaw;
+            const shipAmt = idx === 0 ? finShip : 0;
+            const existing = existingByRowKey.get(rKey);
+            if (!existing) {
+              rows.push({
+                rowKey: rKey,
+                orderId: cleanId,
+                productPrice: itemPrice,
+                shippingFee: shipAmt,
+                productBranch: shortBr,
+                da: '',
+                branchName: fullBr,
+                remark: isCancelled ? 'ของหมด / ยกเลิก' : (o.note || ''),
+                saleDate: '',
+                receiptNo: '',
+                paymentType: '',
+                posAmount: '',
+                deliveryCost: '',
+                isCancelled
+              });
+              addedCount++;
+            } else {
+              existing.isCancelled = isCancelled;
+              if (isCancelled && !existing.remark) existing.remark = 'ของหมด / ยกเลิก';
+            }
+          });
+        } else {
+          const rKey = `${cleanId}#0`;
+          const priceVal = Number(o.financials?.subtotalAfter || o.financials?.orderTotal || (items ? ((Number(items[0].price) || 0) * (Number(items[0].qty) || 1)) : 0));
+          const existing = existingByRowKey.get(rKey);
+          if (!existing) {
+            rows.push({
+              rowKey: rKey,
+              orderId: cleanId,
+              productPrice: priceVal,
+              shippingFee: finShip,
+              productBranch: shortBr,
+              da: '',
+              branchName: fullBr,
+              remark: isCancelled ? 'ของหมด / ยกเลิก' : (o.note || ''),
+              saleDate: '',
+              receiptNo: '',
+              paymentType: '',
+              posAmount: '',
+              deliveryCost: '',
+              isCancelled
+            });
+            addedCount++;
+          } else {
+            existing.isCancelled = isCancelled;
+            if (isCancelled && !existing.remark) existing.remark = 'ของหมด / ยกเลิก';
+          }
+        }
+      });
+
+      saveOrderTemplateMonthly();
+      if (showFeedback) {
+        showToast(addedCount > 0 ? `ดึงออเดอร์ใหม่เข้าเดือน ${formatThaiMonthLabel(monthKey)} เพิ่ม ${addedCount} แถวแล้ว` : `ข้อมูลเดือน ${formatThaiMonthLabel(monthKey)} เป็นปัจจุบันแล้ว (ทั้งหมด ${rows.length} แถว)`, 'success');
+      }
+      return addedCount;
+    }
+
+    function normalizeExcelDateCell(val) {
+      if (val === null || val === undefined || val === '') return '';
+      if (typeof val === 'number' && val > 20000 && val < 80000) {
+        // Excel serial date
+        const utcDays = Math.floor(val - 25569);
+        const d = new Date(utcDays * 86400 * 1000);
+        if (!isNaN(d.getTime())) {
+          return `${String(d.getUTCDate()).padStart(2,'0')}.${String(d.getUTCMonth()+1).padStart(2,'0')}.${d.getUTCFullYear()}`;
+        }
+      }
+      return String(val).trim();
+    }
+
+    function handleOrderTemplatePosExcelUpload(file) {
+      if (!file) return;
+      if (typeof XLSX === 'undefined') {
+        showToast('ไม่พบไลบรารีอ่านไฟล์ Excel (XLSX)', 'error');
+        return;
+      }
+      const reader = new FileReader();
+      reader.onload = (e) => {
+        try {
+          const data = new Uint8Array(e.target.result);
+          const wb = XLSX.read(data, { type: 'array' });
+          const ws = wb.Sheets[wb.SheetNames[0]];
+          const aoa = XLSX.utils.sheet_to_json(ws, { header: 1, raw: true, defval: '' });
+          if (!aoa || aoa.length < 2) {
+            showToast('ไฟล์ Excel ไม่มีข้อมูลแถวสำหรับแมป', 'warning');
+            return;
+          }
+
+          // Locate header row (first row containing Order ID / OrderNo / Ref)
+          let headerIdx = 0;
+          const normH = (s) => String(s || '').toLowerCase().replace(/[^a-z0-9ก-๙]/g, '');
+          const matchCol = (headers, aliases) => headers.findIndex(h => aliases.some(a => h === a || h.includes(a)));
+
+          let cols = { orderId: -1, saleDate: -1, receiptNo: -1, paymentType: -1, posAmount: -1, deliveryCost: -1, da: -1, remark: -1 };
+          for (let r = 0; r < Math.min(aoa.length, 10); r++) {
+            const hNorm = aoa[r].map(normH);
+            const oidIdx = matchCol(hNorm, ['orderid', 'orderno', 'เลขออเดอร์', 'หมายเลขออเดอร์', 'referenceno']);
+            if (oidIdx >= 0) {
+              headerIdx = r;
+              cols.orderId = oidIdx;
+              cols.saleDate = matchCol(hNorm, ['saledate', 'วันที่ขาย', 'date']);
+              cols.receiptNo = matchCol(hNorm, ['receiptno', 'เลขที่ใบเสร็จ', 'ใบเสร็จ', 'receipt']);
+              cols.paymentType = matchCol(hNorm, ['paymenttype', 'payment', 'ประเภทการชำระ', 'วิธีชำระ']);
+              cols.posAmount = matchCol(hNorm, ['posamount', 'amount', 'ยอดpos', 'ยอดเงิน', 'จำนวนเงิน']);
+              cols.deliveryCost = matchCol(hNorm, ['ค่าขนส่ง', 'deliverycost', 'shippingcost']);
+              cols.da = matchCol(hNorm, ['da']);
+              cols.remark = matchCol(hNorm, ['หมายเหตุ', 'remark', 'note']);
+              break;
+            }
+          }
+
+          if (cols.orderId < 0) {
+            showToast('ไม่พบคอลัมน์ Order ID ในไฟล์ Excel ที่อัปโหลด', 'error');
+            return;
+          }
+
+          const lookupMap = new Map();
+          for (let r = headerIdx + 1; r < aoa.length; r++) {
+            const row = aoa[r];
+            const rawOid = row[cols.orderId];
+            if (rawOid === '' || rawOid === null || rawOid === undefined) continue;
+            const oid = cleanSprintOrderNo(typeof rawOid === 'number' ? rawOid.toFixed(0) : String(rawOid));
+            if (!oid) continue;
+            const entry = {
+              saleDate: cols.saleDate >= 0 ? normalizeExcelDateCell(row[cols.saleDate]) : '',
+              receiptNo: cols.receiptNo >= 0 ? String(row[cols.receiptNo] || '').trim() : '',
+              paymentType: cols.paymentType >= 0 ? String(row[cols.paymentType] || '').trim() : '',
+              posAmount: cols.posAmount >= 0 && row[cols.posAmount] !== '' ? String(row[cols.posAmount]).replace(/,/g, '').trim() : '',
+              deliveryCost: cols.deliveryCost >= 0 && row[cols.deliveryCost] !== '' ? String(row[cols.deliveryCost]).replace(/,/g, '').trim() : '',
+              da: cols.da >= 0 ? String(row[cols.da] || '').trim() : '',
+              remark: cols.remark >= 0 ? String(row[cols.remark] || '').trim() : ''
+            };
+            lookupMap.set(oid, entry);
+          }
+
+          const ot = state.orderTemplate;
+          const monthKey = ot.selectedMonth;
+          if (!ot.monthlyData[monthKey]) ot.monthlyData[monthKey] = [];
+          const rows = ot.monthlyData[monthKey];
+
+          let matchedRows = 0;
+          const matchedOrderIds = new Set();
+          rows.forEach(r => {
+            const hit = lookupMap.get(cleanSprintOrderNo(r.orderId));
+            if (!hit) return;
+            if (hit.saleDate) r.saleDate = hit.saleDate;
+            if (hit.receiptNo) r.receiptNo = hit.receiptNo;
+            if (hit.paymentType) r.paymentType = hit.paymentType;
+            if (hit.posAmount !== '') r.posAmount = hit.posAmount;
+            if (hit.deliveryCost !== '') r.deliveryCost = hit.deliveryCost;
+            if (hit.da) r.da = hit.da;
+            if (hit.remark) r.remark = hit.remark;
+            matchedRows++;
+            matchedOrderIds.add(cleanSprintOrderNo(r.orderId));
+          });
+
+          const unmatchedCount = Math.max(0, lookupMap.size - matchedOrderIds.size);
+          saveOrderTemplateMonthly();
+          ot.lastUploadSummary = `อัปโหลด "${file.name}" สำเร็จ: แมปตรง ${matchedOrderIds.size} ออเดอร์ (${matchedRows} แถว)${unmatchedCount > 0 ? ` · ไม่พบในเดือนนี้ ${unmatchedCount} ออเดอร์` : ''}`;
+          showToast(ot.lastUploadSummary, matchedRows > 0 ? 'success' : 'warning');
+          render();
+        } catch (err) {
+          showToast('อ่านไฟล์ Excel ไม่สำเร็จ: ' + (err.message || err), 'error');
+        }
+      };
+      reader.readAsArrayBuffer(file);
+    }
+
+    function exportOrderTemplateExcel(monthKey) {
+      if (typeof XLSX === 'undefined') {
+        showToast('ไม่พบไลบรารีสร้างไฟล์ Excel (XLSX)', 'error');
+        return;
+      }
+      const rows = (state.orderTemplate.monthlyData && state.orderTemplate.monthlyData[monthKey]) || [];
+      if (!rows.length) {
+        showToast('ยังไม่มีข้อมูลออเดอร์ในเดือนที่เลือกสำหรับส่งออก', 'warning');
+        return;
+      }
+      const headers = ['Order ID', 'ราคาสินค้า', 'ค่าจัดส่ง', 'สินค้า', 'DA', 'Branch', 'หมายเหตุ', 'Sale Date', 'Receipt No.', 'Payment Type', 'POS Amount', 'ค่าขนส่ง'];
+      const aoa = [headers];
+      rows.forEach(r => {
+        aoa.push([
+          String(r.orderId || ''),
+          r.productPrice !== '' && r.productPrice !== undefined ? Number(r.productPrice) : '',
+          r.shippingFee !== '' && r.shippingFee !== undefined ? Number(r.shippingFee) : 0,
+          String(r.productBranch || ''),
+          String(r.da || ''),
+          String(r.branchName || ''),
+          String(r.remark || ''),
+          String(r.saleDate || ''),
+          String(r.receiptNo || ''),
+          String(r.paymentType || ''),
+          r.posAmount !== '' && r.posAmount !== undefined ? Number(String(r.posAmount).replace(/,/g, '')) : '',
+          r.deliveryCost !== '' && r.deliveryCost !== undefined ? Number(String(r.deliveryCost).replace(/,/g, '')) : ''
+        ]);
+      });
+
+      const ws = XLSX.utils.aoa_to_sheet(aoa);
+      // Force Text format on Order ID (col 0), Sale Date (col 7), Receipt No. (col 8)
+      for (let r = 1; r < aoa.length; r++) {
+        [0, 7, 8].forEach(c => {
+          const ref = XLSX.utils.encode_cell({ r, c });
+          if (ws[ref] && ws[ref].v !== '') {
+            ws[ref].t = 's';
+            ws[ref].v = String(ws[ref].v);
+            ws[ref].z = '@';
+          }
+        });
+      }
+      ws['!cols'] = [
+        { wch: 22 }, { wch: 13 }, { wch: 11 }, { wch: 10 }, { wch: 10 }, { wch: 24 },
+        { wch: 28 }, { wch: 13 }, { wch: 15 }, { wch: 14 }, { wch: 14 }, { wch: 12 }
+      ];
+      const wb = XLSX.utils.book_new();
+      XLSX.utils.book_append_sheet(wb, ws, `OrderTemplate_${monthKey}`);
+      const fileName = `Order_Template_${monthKey}.xlsx`;
+      XLSX.writeFile(wb, fileName);
+      showToast(`ส่งออกไฟล์ ${fileName} (${rows.length} แถว) เรียบร้อยแล้ว`, 'success');
+    }
+
+    function renderOrderTemplateView() {
+      const ot = state.orderTemplate;
+      const monthKey = ot.selectedMonth;
+      // Auto-sync any newly added orders for this month without overwriting existing POS/manual edits
+      syncOrdersToOrderTemplate(monthKey, false);
+
+      const allRows = ot.monthlyData[monthKey] || [];
+      // Count Order IDs to highlight multi-item orders in orange (matching reference image)
+      const orderIdCounts = {};
+      allRows.forEach(r => {
+        orderIdCounts[r.orderId] = (orderIdCounts[r.orderId] || 0) + 1;
+      });
+
+      const q = String(ot.search || '').trim().toLowerCase();
+      const filteredRows = allRows.filter(r => {
+        if (ot.branchFilter !== 'ALL' && r.productBranch !== ot.branchFilter) return false;
+        const hasPos = !!(r.saleDate || r.receiptNo || r.paymentType || r.posAmount !== '');
+        if (ot.posFilter === 'MAPPED' && !hasPos) return false;
+        if (ot.posFilter === 'PENDING' && hasPos) return false;
+        if (q) {
+          const hay = `${r.orderId} ${r.productBranch} ${r.branchName} ${r.da} ${r.remark} ${r.receiptNo} ${r.paymentType}`.toLowerCase();
+          if (!hay.includes(q)) return false;
+        }
+        return true;
+      });
+
+      const mappedCount = allRows.filter(r => r.saleDate || r.receiptNo || r.paymentType || r.posAmount !== '').length;
+      const pendingPosCount = allRows.length - mappedCount;
+      const totalProductPrice = filteredRows.reduce((acc, r) => acc + (Number(r.productPrice) || 0), 0);
+      const totalPosAmount = filteredRows.reduce((acc, r) => acc + (Number(String(r.posAmount || '').replace(/,/g, '')) || 0), 0);
+
+      const savedMonths = Array.from(new Set([monthKey, ...Object.keys(ot.monthlyData || {})]))
+        .filter(k => /^\d{4}-\d{2}$/.test(k))
+        .sort((a, b) => b.localeCompare(a));
+
+      const uniqueBranches = Array.from(new Set(allRows.map(r => r.productBranch).filter(Boolean)));
+
+      return `
+        <div class="space-y-5">
+          <!-- Header -->
+          <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <div>
+              <div class="flex flex-wrap items-center gap-2">
+                <h1 class="text-2xl font-bold text-slate-900">เทมเพลตออเดอร์ (Order Template)</h1>
+                <span class="px-2.5 py-0.5 rounded-full text-[11px] font-semibold bg-cyan-100 text-cyan-800">บันทึกแยกเดือน/ปี · ${escapeHtml(formatThaiMonthLabel(monthKey))}</span>
+              </div>
+              <p class="text-sm text-slate-500 mt-0.5">ดึง Order ID และรายละเอียดจากระบบอัตโนมัติ พร้อมอัปโหลดไฟล์ Excel เพื่อแมป Sale Date / Receipt No. / Payment Type / POS Amount ภายหลัง</p>
+            </div>
+            <div class="flex flex-wrap items-center gap-2">
+              <button id="ot-sync-orders-btn" class="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-slate-300 bg-white hover:bg-slate-50 text-slate-700 text-xs font-semibold transition">
+                <i data-lucide="refresh-cw" class="w-4 h-4"></i>
+                ดึงออเดอร์เข้าเดือนนี้
+              </button>
+              <button id="ot-export-excel-btn" class="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold shadow-sm transition">
+                <i data-lucide="file-spreadsheet" class="w-4 h-4"></i>
+                Export Excel (${escapeHtml(monthKey)})
+              </button>
+            </div>
+          </div>
+
+          <!-- Month/Year Archive Selector + POS Excel Upload Dropzone -->
+          <div class="grid grid-cols-1 lg:grid-cols-12 gap-4">
+            <div class="lg:col-span-5 bg-white rounded-2xl border border-slate-200 p-4 space-y-3">
+              <div class="flex items-center justify-between gap-2">
+                <label for="ot-month-input" class="text-xs font-bold text-slate-700">เลือกเดือน / ปี ที่ต้องการดูหรือบันทึก</label>
+                <input id="ot-month-input" type="month" value="${escapeHtml(monthKey)}" class="px-3 py-1.5 rounded-xl border border-slate-300 text-xs font-semibold bg-white focus:outline-none focus:ring-2 focus:ring-tiktok-pink/30">
+              </div>
+              <div class="flex flex-wrap gap-1.5">
+                ${savedMonths.map(mk => {
+                  const cnt = (ot.monthlyData[mk] || []).length;
+                  const active = mk === monthKey;
+                  return `<button data-ot-month="${mk}" class="px-2.5 py-1 rounded-lg text-[11px] font-semibold transition ${active ? 'bg-slate-900 text-white' : 'bg-slate-100 text-slate-600 hover:bg-slate-200'}">${escapeHtml(formatThaiMonthLabel(mk))} (${cnt})</button>`;
+                }).join('')}
+              </div>
+            </div>
+
+            <div id="ot-pos-dropzone" class="lg:col-span-7 bg-white rounded-2xl border-2 border-dashed border-cyan-400 bg-cyan-50/30 p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 transition">
+              <div class="space-y-1">
+                <div class="text-xs font-bold text-slate-800 flex items-center gap-1.5">
+                  <i data-lucide="upload-cloud" class="w-4 h-4 text-cyan-600"></i>
+                  อัปโหลดไฟล์ Excel เพื่อแมป Sale Date / Receipt No. / Payment Type / POS Amount
+                </div>
+                <p class="text-[11px] text-slate-600">ระบบจะจับคู่ตาม <strong>Order ID</strong> อัตโนมัติ (รองรับทั้ง .xlsx, .xls, .csv) และบันทึกเก็บไว้ในเดือน ${escapeHtml(formatThaiMonthLabel(monthKey))} ทันที</p>
+                ${ot.lastUploadSummary ? `<div class="text-[11px] font-semibold text-emerald-700">${escapeHtml(ot.lastUploadSummary)}</div>` : ''}
+              </div>
+              <label class="inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl bg-cyan-600 hover:bg-cyan-700 text-white text-xs font-semibold cursor-pointer shrink-0 shadow-sm transition">
+                <i data-lucide="file-up" class="w-4 h-4"></i>
+                เลือกไฟล์ Excel แมป POS
+                <input id="ot-pos-excel-input" type="file" accept=".xlsx,.xls,.csv" class="hidden" />
+              </label>
+            </div>
+          </div>
+
+          <!-- KPI Strip -->
+          <div class="grid grid-cols-2 sm:grid-cols-4 gap-3">
+            <div class="bg-white rounded-xl border border-slate-200 p-3">
+              <div class="text-[11px] text-slate-500">รายการทั้งหมด (${escapeHtml(formatThaiMonthLabel(monthKey))})</div>
+              <div class="text-xl font-bold text-slate-900">${allRows.length.toLocaleString()} <span class="text-xs font-normal text-slate-400">แถว</span></div>
+            </div>
+            <div class="bg-white rounded-xl border border-slate-200 p-3">
+              <div class="text-[11px] text-slate-500">อัปเดต POS แล้ว / รออัปเดต</div>
+              <div class="text-xl font-bold"><span class="text-emerald-600">${mappedCount}</span> <span class="text-slate-300">/</span> <span class="text-amber-600">${pendingPosCount}</span></div>
+            </div>
+            <div class="bg-white rounded-xl border border-slate-200 p-3">
+              <div class="text-[11px] text-slate-500">รวมราคาสินค้า (ที่แสดง)</div>
+              <div class="text-xl font-bold text-slate-900">${formatTemplateMoney(totalProductPrice)}</div>
+            </div>
+            <div class="bg-white rounded-xl border border-slate-200 p-3">
+              <div class="text-[11px] text-slate-500">รวม POS Amount (ที่แสดง)</div>
+              <div class="text-xl font-bold text-cyan-700">${formatTemplateMoney(totalPosAmount)}</div>
+            </div>
+          </div>
+
+          <!-- Filter Bar -->
+          <div class="bg-white rounded-2xl border border-slate-200 p-3.5 flex flex-wrap items-center justify-between gap-2.5">
+            <div class="flex flex-wrap items-center gap-2">
+              <input id="ot-search-input" type="text" value="${escapeHtml(ot.search)}" placeholder="ค้นหา Order ID, Receipt No., หมายเหตุ..." class="px-3 py-1.5 rounded-xl border border-slate-300 text-xs w-60 focus:outline-none focus:ring-2 focus:ring-tiktok-pink/30">
+              <select id="ot-branch-filter" class="px-3 py-1.5 rounded-xl border border-slate-300 text-xs bg-white">
+                <option value="ALL" ${ot.branchFilter === 'ALL' ? 'selected' : ''}>ทุกสาขา (${allRows.length})</option>
+                ${uniqueBranches.map(b => `<option value="${escapeHtml(b)}" ${ot.branchFilter === b ? 'selected' : ''}>${escapeHtml(b)}</option>`).join('')}
+              </select>
+              <select id="ot-pos-filter" class="px-3 py-1.5 rounded-xl border border-slate-300 text-xs bg-white">
+                <option value="ALL" ${ot.posFilter === 'ALL' ? 'selected' : ''}>สถานะ POS: ทั้งหมด</option>
+                <option value="PENDING" ${ot.posFilter === 'PENDING' ? 'selected' : ''}>รออัปเดต POS (${pendingPosCount})</option>
+                <option value="MAPPED" ${ot.posFilter === 'MAPPED' ? 'selected' : ''}>อัปเดต POS แล้ว (${mappedCount})</option>
+              </select>
+            </div>
+            <button id="ot-add-row-btn" class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-slate-300 hover:bg-slate-50 text-slate-700 text-xs font-semibold">
+              <i data-lucide="plus" class="w-3.5 h-3.5"></i>
+              เพิ่มแถวเอง
+            </button>
+          </div>
+
+          <!-- 12-Column Order Template Table (Styled after attached Excel template) -->
+          <div class="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden">
+            <div class="overflow-x-auto">
+              <table class="w-full text-xs text-left border-collapse min-w-[1260px]">
+                <thead>
+                  <tr class="border-b border-slate-300 font-bold text-center">
+                    <th class="p-2 bg-slate-900 text-white border-r border-slate-700 w-44">Order ID</th>
+                    <th class="p-2 bg-yellow-300 text-slate-900 border-r border-slate-300 w-24">ราคาสินค้า</th>
+                    <th class="p-2 bg-yellow-300 text-slate-900 border-r border-slate-300 w-20">ค่าจัดส่ง</th>
+                    <th class="p-2 bg-yellow-300 text-slate-900 border-r border-slate-300 w-20">สินค้า</th>
+                    <th class="p-2 bg-slate-200 text-slate-900 border-r border-slate-300 w-20">DA</th>
+                    <th class="p-2 bg-slate-200 text-slate-900 border-r border-slate-300 w-40">Branch</th>
+                    <th class="p-2 bg-cyan-300 text-slate-900 border-r border-slate-300 w-44">หมายเหตุ</th>
+                    <th class="p-2 bg-cyan-300 text-slate-900 border-r border-slate-300 w-28">Sale Date</th>
+                    <th class="p-2 bg-cyan-300 text-slate-900 border-r border-slate-300 w-28">Receipt No.</th>
+                    <th class="p-2 bg-cyan-300 text-slate-900 border-r border-slate-300 w-24">Payment Type</th>
+                    <th class="p-2 bg-cyan-300 text-slate-900 border-r border-slate-300 w-28">POS Amount</th>
+                    <th class="p-2 bg-cyan-300 text-slate-900 border-r border-slate-300 w-24">ค่าขนส่ง</th>
+                    <th class="p-2 bg-slate-100 text-slate-500 w-9"></th>
+                  </tr>
+                </thead>
+                <tbody class="divide-y divide-slate-200">
+                  ${filteredRows.length === 0 ? `
+                    <tr>
+                      <td colspan="13" class="p-8 text-center text-slate-400">
+                        ยังไม่มีรายการออเดอร์ในเดือน ${escapeHtml(formatThaiMonthLabel(monthKey))} — นำเข้า Order ในระบบหรือกด <strong>"ดึงออเดอร์เข้าเดือนนี้"</strong>
+                      </td>
+                    </tr>
+                  ` : filteredRows.map(row => {
+                    const isMulti = orderIdCounts[row.orderId] > 1;
+                    const isCancel = !!row.isCancelled || /ยกเลิก|ของหมด/.test(String(row.remark || ''));
+                    const oidBg = isCancel ? 'bg-yellow-300 font-bold text-rose-700' : (isMulti ? 'bg-amber-400/90 font-semibold text-slate-900' : 'bg-white text-slate-800');
+                    const rowAccent = isCancel ? 'bg-yellow-200/90' : '';
+                    return `
+                      <tr class="hover:bg-slate-50/70 ${rowAccent}">
+                        <td class="p-1.5 border-r border-slate-200 font-mono text-[11px] ${oidBg}">
+                          <input data-otrow="${escapeHtml(row.rowKey)}" data-otfield="orderId" value="${escapeHtml(row.orderId)}" class="w-full bg-transparent px-1 py-0.5 focus:outline-none focus:bg-white rounded font-mono">
+                        </td>
+                        <td class="p-1.5 border-r border-slate-200 text-right font-mono">
+                          <input data-otrow="${escapeHtml(row.rowKey)}" data-otfield="productPrice" type="number" step="0.01" value="${escapeHtml(row.productPrice)}" class="w-full bg-transparent text-right px-1 py-0.5 focus:outline-none focus:bg-white rounded">
+                        </td>
+                        <td class="p-1.5 border-r border-slate-200 text-right font-mono">
+                          <input data-otrow="${escapeHtml(row.rowKey)}" data-otfield="shippingFee" type="number" step="0.01" value="${escapeHtml(row.shippingFee)}" class="w-full bg-transparent text-right px-1 py-0.5 focus:outline-none focus:bg-white rounded">
+                        </td>
+                        <td class="p-1.5 border-r border-slate-200 text-center">
+                          <input data-otrow="${escapeHtml(row.rowKey)}" data-otfield="productBranch" value="${escapeHtml(row.productBranch)}" class="w-full bg-transparent text-center px-1 py-0.5 focus:outline-none focus:bg-white rounded">
+                        </td>
+                        <td class="p-1.5 border-r border-slate-200 text-center">
+                          <input data-otrow="${escapeHtml(row.rowKey)}" data-otfield="da" value="${escapeHtml(row.da || '')}" placeholder="-" class="w-full bg-transparent text-center px-1 py-0.5 focus:outline-none focus:bg-white rounded">
+                        </td>
+                        <td class="p-1.5 border-r border-slate-200">
+                          <input data-otrow="${escapeHtml(row.rowKey)}" data-otfield="branchName" value="${escapeHtml(row.branchName || '')}" class="w-full bg-transparent px-1 py-0.5 focus:outline-none focus:bg-white rounded">
+                        </td>
+                        <td class="p-1.5 border-r border-slate-200 ${isCancel ? 'bg-yellow-300 text-rose-700 font-semibold' : 'bg-orange-100/80 text-blue-800 font-medium'}">
+                          <input data-otrow="${escapeHtml(row.rowKey)}" data-otfield="remark" value="${escapeHtml(row.remark || '')}" placeholder="" class="w-full bg-transparent text-center px-1 py-0.5 focus:outline-none focus:bg-white rounded">
+                        </td>
+                        <td class="p-1.5 border-r border-slate-200 text-center font-mono">
+                          <input data-otrow="${escapeHtml(row.rowKey)}" data-otfield="saleDate" value="${escapeHtml(row.saleDate || '')}" placeholder="dd.mm.yyyy" class="w-full bg-transparent text-center px-1 py-0.5 focus:outline-none focus:bg-white rounded">
+                        </td>
+                        <td class="p-1.5 border-r border-slate-200 text-center font-mono">
+                          <input data-otrow="${escapeHtml(row.rowKey)}" data-otfield="receiptNo" value="${escapeHtml(row.receiptNo || '')}" placeholder="-" class="w-full bg-transparent text-center px-1 py-0.5 focus:outline-none focus:bg-white rounded">
+                        </td>
+                        <td class="p-1.5 border-r border-slate-200 text-center">
+                          <input data-otrow="${escapeHtml(row.rowKey)}" data-otfield="paymentType" value="${escapeHtml(row.paymentType || '')}" placeholder="ATKT" class="w-full bg-transparent text-center px-1 py-0.5 focus:outline-none focus:bg-white rounded">
+                        </td>
+                        <td class="p-1.5 border-r border-slate-200 text-right font-mono">
+                          <input data-otrow="${escapeHtml(row.rowKey)}" data-otfield="posAmount" value="${escapeHtml(row.posAmount !== '' && row.posAmount !== undefined ? row.posAmount : '')}" placeholder="-" class="w-full bg-transparent text-right px-1 py-0.5 focus:outline-none focus:bg-white rounded">
+                        </td>
+                        <td class="p-1.5 border-r border-slate-200 text-right font-mono">
+                          <input data-otrow="${escapeHtml(row.rowKey)}" data-otfield="deliveryCost" value="${escapeHtml(row.deliveryCost || '')}" placeholder="-" class="w-full bg-transparent text-right px-1 py-0.5 focus:outline-none focus:bg-white rounded">
+                        </td>
+                        <td class="p-1 text-center">
+                          <button data-otdel="${escapeHtml(row.rowKey)}" class="p-1 rounded text-slate-400 hover:text-rose-600 hover:bg-rose-50" title="ลบแถว">
+                            <i data-lucide="trash-2" class="w-3.5 h-3.5"></i>
+                          </button>
+                        </td>
+                      </tr>
+                    `;
+                  }).join('')}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+      `;
+    }
+
+    function attachOrderTemplateListeners() {
+      const ot = state.orderTemplate;
+
+      const monthInput = document.getElementById('ot-month-input');
+      if (monthInput) monthInput.addEventListener('change', (e) => {
+        if (e.target.value) {
+          ot.selectedMonth = e.target.value;
+          ot.lastUploadSummary = '';
+          render();
+        }
+      });
+
+      document.querySelectorAll('[data-ot-month]').forEach(btn => {
+        btn.addEventListener('click', () => {
+          ot.selectedMonth = btn.getAttribute('data-ot-month');
+          ot.lastUploadSummary = '';
+          render();
+        });
+      });
+
+      const syncBtn = document.getElementById('ot-sync-orders-btn');
+      if (syncBtn) syncBtn.addEventListener('click', () => {
+        syncOrdersToOrderTemplate(ot.selectedMonth, true);
+        render();
+      });
+
+      const exportBtn = document.getElementById('ot-export-excel-btn');
+      if (exportBtn) exportBtn.addEventListener('click', () => {
+        exportOrderTemplateExcel(ot.selectedMonth);
+      });
+
+      const posInput = document.getElementById('ot-pos-excel-input');
+      if (posInput) posInput.addEventListener('change', (e) => {
+        const f = e.target.files && e.target.files[0];
+        if (f) handleOrderTemplatePosExcelUpload(f);
+        e.target.value = '';
+      });
+
+      const dropzone = document.getElementById('ot-pos-dropzone');
+      if (dropzone) {
+        dropzone.addEventListener('dragover', (e) => {
+          e.preventDefault();
+          dropzone.classList.add('bg-cyan-100/70', 'border-cyan-600');
+        });
+        dropzone.addEventListener('dragleave', () => {
+          dropzone.classList.remove('bg-cyan-100/70', 'border-cyan-600');
+        });
+        dropzone.addEventListener('drop', (e) => {
+          e.preventDefault();
+          dropzone.classList.remove('bg-cyan-100/70', 'border-cyan-600');
+          const f = e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files[0];
+          if (f) handleOrderTemplatePosExcelUpload(f);
+        });
+      }
+
+      const searchEl = document.getElementById('ot-search-input');
+      if (searchEl) searchEl.addEventListener('input', (e) => { ot.search = e.target.value; render(); });
+
+      const branchEl = document.getElementById('ot-branch-filter');
+      if (branchEl) branchEl.addEventListener('change', (e) => { ot.branchFilter = e.target.value; render(); });
+
+      const posFilterEl = document.getElementById('ot-pos-filter');
+      if (posFilterEl) posFilterEl.addEventListener('change', (e) => { ot.posFilter = e.target.value; render(); });
+
+      const addRowBtn = document.getElementById('ot-add-row-btn');
+      if (addRowBtn) addRowBtn.addEventListener('click', () => {
+        if (!ot.monthlyData[ot.selectedMonth]) ot.monthlyData[ot.selectedMonth] = [];
+        ot.monthlyData[ot.selectedMonth].unshift({
+          rowKey: 'manual_' + Date.now() + '_' + Math.random().toString(36).slice(2, 6),
+          orderId: '',
+          productPrice: 0,
+          shippingFee: 0,
+          productBranch: 'CL',
+          da: '',
+          branchName: 'CDS - Chidlom',
+          remark: '',
+          saleDate: '',
+          receiptNo: '',
+          paymentType: '',
+          posAmount: '',
+          deliveryCost: '',
+          isCancelled: false
+        });
+        saveOrderTemplateMonthly();
+        render();
+      });
+
+      document.querySelectorAll('[data-otrow]').forEach(el => {
+        el.addEventListener('change', (e) => {
+          const rk = el.getAttribute('data-otrow');
+          const field = el.getAttribute('data-otfield');
+          const rows = ot.monthlyData[ot.selectedMonth] || [];
+          const row = rows.find(r => r.rowKey === rk);
+          if (!row) return;
+          row[field] = e.target.value;
+          saveOrderTemplateMonthly();
+          if (field === 'orderId' || field === 'remark' || field === 'productPrice' || field === 'posAmount') {
+            render();
+          }
+        });
+      });
+
+      document.querySelectorAll('[data-otdel]').forEach(btn => {
+        btn.addEventListener('click', () => {
+          const rk = btn.getAttribute('data-otdel');
+          ot.monthlyData[ot.selectedMonth] = (ot.monthlyData[ot.selectedMonth] || []).filter(r => r.rowKey !== rk);
+          saveOrderTemplateMonthly();
+          render();
+        });
+      });
+    }
+
+    // =========================================================================
+    // TIKTOK CASES MONTHLY LOG (Auto-pull Order Info + Monthly Archive)
+    // =========================================================================
+    const TIKTOK_CASES_STORAGE_KEY = 'nsc_tiktok_cases_monthly_v1';
+    const TIKTOK_CASE_STATUSES = [
+      'อยู่ระหว่างดำเนินการ',
+      'เรียบร้อย',
+      'เรียบร้อย - ชดเชย',
+      'ยกเลิก'
+    ];
+    const TIKTOK_CASE_BRANCH_MAP = {
+      'CL': 'CDS CL',
+      'CO': 'CDS CO',
+      'Sub Store_CO': 'CDS WH',
+      'LP': 'CDS LP',
+      'PK': 'CDS PK',
+      'R9': 'RBS R9',
+      'WH PVL': 'CDS คลัง'
+    };
+    const TIKTOK_CASE_BRANCH_LIST = ['CDS CL', 'CDS CO', 'CDS LP', 'CDS PK', 'RBS R9', 'CDS WH', 'CDS คลัง', 'RBS SS', 'RBS RA'];
+
+    function saveTiktokCasesMonthly() {
+      try {
+        localStorage.setItem(TIKTOK_CASES_STORAGE_KEY, JSON.stringify(state.tiktokCases.monthlyData || {}));
+      } catch (e) {}
+    }
+
+    function formatCaseDateDisplay(isoDate) {
+      if (!isoDate) return '';
+      if (/^\d{4}-\d{2}-\d{2}$/.test(isoDate)) {
+        const [y, m, d] = isoDate.split('-');
+        return `${parseInt(d, 10)}.${m}.${y}`;
+      }
+      return String(isoDate);
+    }
+
+    function getCaseStatusBadgeClass(status) {
+      switch (status) {
+        case 'เรียบร้อย': return 'bg-emerald-700 text-white border-emerald-800';
+        case 'เรียบร้อย - ชดเชย': return 'bg-purple-700 text-white border-purple-800';
+        case 'ยกเลิก': return 'bg-rose-700 text-white border-rose-800';
+        default: return 'bg-slate-200 text-slate-800 border-slate-300';
+      }
+    }
+
+    function getCaseBranchBadgeClass(br) {
+      if (!br) return 'bg-slate-100 text-slate-700';
+      if (br.includes('CL')) return 'bg-rose-100 text-rose-800';
+      if (br.includes('LP')) return 'bg-purple-100 text-purple-800';
+      if (br.includes('WH') || br.includes('คลัง')) return 'bg-amber-100 text-amber-800';
+      if (br.includes('CO')) return 'bg-orange-100 text-orange-800';
+      if (br.includes('RBS')) return 'bg-emerald-700 text-white';
+      return 'bg-sky-100 text-sky-800';
+    }
+
+    function applyOrderToCaseDraft(orderId) {
+      const cleanId = cleanSprintOrderNo(orderId);
+      const ord = state.orders.find(o => cleanSprintOrderNo(o.id) === cleanId);
+      if (!ord) return false;
+      const d = state.tiktokCases.draft;
+      const user = getCurrentUser();
+      d.orderNo = cleanId;
+      d.customerAccount = ord.customerName || '';
+      const amt = ord.financials ? (ord.financials.subtotalAfter || ord.financials.orderTotal || 0) : (ord.items || []).reduce((s, it) => s + ((Number(it.price) || 0) * (Number(it.qty) || 1)), 0);
+      d.productPrice = amt ? String(Math.round(amt * 100) / 100) : '';
+      d.productName = Array.isArray(ord.items) && ord.items.length > 0
+        ? ord.items.map(it => it.name || it.sku).filter(Boolean).join(', ')
+        : '';
+      d.branch = TIKTOK_CASE_BRANCH_MAP[ord.branch] || ord.branch || '';
+      if (!d.daName && user && user.name) d.daName = user.name;
+      return true;
+    }
+
+    function exportTiktokCasesExcel(monthKey) {
+      if (typeof XLSX === 'undefined') {
+        showToast('ไม่พบไลบรารีสร้างไฟล์ Excel (XLSX)', 'error');
+        return;
+      }
+      const rows = (state.tiktokCases.monthlyData && state.tiktokCases.monthlyData[monthKey]) || [];
+      if (!rows.length) {
+        showToast('ยังไม่มีข้อมูลเคสในเดือนที่เลือกสำหรับส่งออก', 'warning');
+        return;
+      }
+      const headers = ['No.', 'DATE', 'Order No.', 'ชื่อ Account ลูกค้า', 'ราคาสินค้า', 'ชื่อผลิตภัณฑ์', 'Details', 'KRT / KNJ', 'Branch', 'ชื่อ DA', 'สถานะ', 'หมายเหตุ'];
+      const aoa = [headers];
+      rows.forEach((r, idx) => {
+        aoa.push([
+          idx + 1,
+          formatCaseDateDisplay(r.date),
+          String(r.orderNo || ''),
+          String(r.customerAccount || ''),
+          r.productPrice !== '' && r.productPrice !== undefined ? Number(String(r.productPrice).replace(/,/g, '')) : '',
+          String(r.productName || ''),
+          String(r.details || ''),
+          String(r.krtKnj || ''),
+          String(r.branch || ''),
+          String(r.daName || ''),
+          String(r.status || ''),
+          String(r.remark || '')
+        ]);
+      });
+
+      const ws = XLSX.utils.aoa_to_sheet(aoa);
+      // Force Text format on DATE (col 1) and Order No. (col 2)
+      for (let r = 1; r < aoa.length; r++) {
+        [1, 2].forEach(c => {
+          const ref = XLSX.utils.encode_cell({ r, c });
+          if (ws[ref] && ws[ref].v !== '') {
+            ws[ref].t = 's';
+            ws[ref].v = String(ws[ref].v);
+            ws[ref].z = '@';
+          }
+        });
+      }
+      ws['!cols'] = [
+        { wch: 6 }, { wch: 13 }, { wch: 22 }, { wch: 20 }, { wch: 13 }, { wch: 24 },
+        { wch: 38 }, { wch: 26 }, { wch: 13 }, { wch: 14 }, { wch: 22 }, { wch: 28 }
+      ];
+      const wb = XLSX.utils.book_new();
+      XLSX.utils.book_append_sheet(wb, ws, `Cases_${monthKey}`);
+      const fileName = `TikTok_Cases_${monthKey}.xlsx`;
+      XLSX.writeFile(wb, fileName);
+      showToast(`ส่งออกไฟล์ ${fileName} (${rows.length} เคส) เรียบร้อยแล้ว`, 'success');
+    }
+
+    function renderTiktokCasesView() {
+      const tc = state.tiktokCases;
+      const user = getCurrentUser();
+      const monthKey = tc.selectedMonth;
+      const d = tc.draft;
+      if (!d.daName && user && user.name) d.daName = user.name;
+
+      const allRows = tc.monthlyData[monthKey] || [];
+      const q = String(tc.search || '').trim().toLowerCase();
+      const filteredRows = allRows.filter(r => {
+        if (tc.branchFilter !== 'ALL' && r.branch !== tc.branchFilter) return false;
+        if (tc.statusFilter !== 'ALL' && r.status !== tc.statusFilter) return false;
+        if (q) {
+          const hay = `${r.orderNo} ${r.customerAccount} ${r.productName} ${r.details} ${r.krtKnj} ${r.branch} ${r.daName} ${r.remark}`.toLowerCase();
+          if (!hay.includes(q)) return false;
+        }
+        return true;
+      });
+
+      const inProgressCnt = allRows.filter(r => r.status === 'อยู่ระหว่างดำเนินการ').length;
+      const doneCnt = allRows.filter(r => r.status === 'เรียบร้อย' || r.status === 'เรียบร้อย - ชดเชย').length;
+      const cancelCnt = allRows.filter(r => r.status === 'ยกเลิก').length;
+
+      const savedMonths = Array.from(new Set([monthKey, ...Object.keys(tc.monthlyData || {})]))
+        .filter(k => /^\d{4}-\d{2}$/.test(k))
+        .sort((a, b) => b.localeCompare(a));
+
+      const visibleOrders = getVisibleOrders();
+      const uniqueBranches = Array.from(new Set([...TIKTOK_CASE_BRANCH_LIST, ...allRows.map(r => r.branch).filter(Boolean)]));
+
+      return `
+        <div class="space-y-5">
+          <!-- Header -->
+          <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <div>
+              <div class="flex flex-wrap items-center gap-2">
+                <h1 class="text-2xl font-bold text-slate-900">รวมเคส TikTok</h1>
+                <span class="px-2.5 py-0.5 rounded-full text-[11px] font-semibold bg-amber-100 text-amber-800">บันทึกแยกเดือน/ปี · ${escapeHtml(formatThaiMonthLabel(monthKey))}</span>
+              </div>
+              <p class="text-sm text-slate-500 mt-0.5">ดึงข้อมูล Order No., Account ลูกค้า, ราคา, ชื่อผลิตภัณฑ์ และ Branch อัตโนมัติ พร้อมบันทึกเคส KRT / KNJ และสถานะแยกตามเดือน/ปี</p>
+            </div>
+            <button id="tc-export-excel-btn" class="inline-flex items-center justify-center gap-1.5 px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold shadow-sm transition">
+              <i data-lucide="file-spreadsheet" class="w-4 h-4"></i>
+              Export Excel (${escapeHtml(monthKey)})
+            </button>
+          </div>
+
+          <!-- Month/Year Selector + KPI Strip -->
+          <div class="grid grid-cols-1 lg:grid-cols-12 gap-4">
+            <div class="lg:col-span-5 bg-white rounded-2xl border border-slate-200 p-4 space-y-3">
+              <div class="flex items-center justify-between gap-2">
+                <label for="tc-month-input" class="text-xs font-bold text-slate-700">เลือกเดือน / ปี ที่บันทึกเคส</label>
+                <input id="tc-month-input" type="month" value="${escapeHtml(monthKey)}" class="px-3 py-1.5 rounded-xl border border-slate-300 text-xs font-semibold bg-white focus:outline-none focus:ring-2 focus:ring-tiktok-pink/30">
+              </div>
+              <div class="flex flex-wrap gap-1.5">
+                ${savedMonths.map(mk => {
+                  const cnt = (tc.monthlyData[mk] || []).length;
+                  const active = mk === monthKey;
+                  return `<button data-tc-month="${mk}" class="px-2.5 py-1 rounded-lg text-[11px] font-semibold transition ${active ? 'bg-slate-900 text-white' : 'bg-slate-100 text-slate-600 hover:bg-slate-200'}">${escapeHtml(formatThaiMonthLabel(mk))} (${cnt})</button>`;
+                }).join('')}
+              </div>
+            </div>
+
+            <div class="lg:col-span-7 grid grid-cols-2 sm:grid-cols-4 gap-3">
+              <div class="bg-white rounded-xl border border-slate-200 p-3 flex flex-col justify-center">
+                <div class="text-[11px] text-slate-500">เคสทั้งหมด</div>
+                <div class="text-2xl font-bold text-slate-900">${allRows.length}</div>
+              </div>
+              <div class="bg-white rounded-xl border border-slate-200 p-3 flex flex-col justify-center">
+                <div class="text-[11px] text-slate-500">อยู่ระหว่างดำเนินการ</div>
+                <div class="text-2xl font-bold text-amber-600">${inProgressCnt}</div>
+              </div>
+              <div class="bg-white rounded-xl border border-slate-200 p-3 flex flex-col justify-center">
+                <div class="text-[11px] text-slate-500">เรียบร้อย / ชดเชย</div>
+                <div class="text-2xl font-bold text-emerald-700">${doneCnt}</div>
+              </div>
+              <div class="bg-white rounded-xl border border-slate-200 p-3 flex flex-col justify-center">
+                <div class="text-[11px] text-slate-500">ยกเลิก</div>
+                <div class="text-2xl font-bold text-rose-600">${cancelCnt}</div>
+              </div>
+            </div>
+          </div>
+
+          <!-- Add New Case Form -->
+          <div class="bg-white rounded-2xl border border-slate-200 shadow-sm p-4 sm:p-5 space-y-4">
+            <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-2 pb-3 border-b border-slate-100">
+              <div class="text-sm font-bold text-slate-800 flex items-center gap-2">
+                <i data-lucide="plus-circle" class="w-4 h-4 text-tiktok-pink"></i>
+                บันทึกเคสใหม่ลงเดือน ${escapeHtml(formatThaiMonthLabel(monthKey))}
+              </div>
+              <select id="tc-draft-oms-pick" class="sm:max-w-md w-full px-3 py-1.5 rounded-xl border border-amber-300 bg-amber-50/50 text-xs">
+                <option value="">-- เลือก Order จากระบบเพื่อดึงชื่อ Account, ราคา, สินค้า และ Branch อัตโนมัติ --</option>
+                ${visibleOrders.slice(0, 150).map(o => `<option value="${escapeHtml(o.id)}">[${escapeHtml(o.branch)}] ${escapeHtml(o.id)} — ${escapeHtml(o.customerName)} (${Number(o.financials?.orderTotal || 0).toLocaleString()} ฿)</option>`).join('')}
+              </select>
+            </div>
+
+            <div class="grid grid-cols-1 md:grid-cols-4 gap-3 text-xs">
+              <div>
+                <label class="block font-semibold text-slate-700 mb-1">DATE *</label>
+                <input id="tc-d-date" type="date" value="${escapeHtml(d.date)}" class="w-full px-3 py-2 rounded-xl border border-slate-300 text-xs">
+              </div>
+              <div>
+                <label class="block font-semibold text-slate-700 mb-1">Order No. *</label>
+                <input id="tc-d-orderNo" type="text" value="${escapeHtml(d.orderNo)}" placeholder="กรอกหรือเลือกจาก Order" class="w-full px-3 py-2 rounded-xl border border-slate-300 font-mono text-xs">
+              </div>
+              <div>
+                <label class="block font-semibold text-slate-700 mb-1">ชื่อ Account ลูกค้า (ดึงอัตโนมัติ)</label>
+                <input id="tc-d-customerAccount" type="text" value="${escapeHtml(d.customerAccount)}" placeholder="ชื่อ Account ลูกค้า" class="w-full px-3 py-2 rounded-xl border border-slate-300 text-xs">
+              </div>
+              <div>
+                <label class="block font-semibold text-slate-700 mb-1">ราคาสินค้า (ดึงอัตโนมัติ)</label>
+                <input id="tc-d-productPrice" type="number" step="0.01" value="${escapeHtml(d.productPrice)}" placeholder="0.00" class="w-full px-3 py-2 rounded-xl border border-slate-300 text-xs">
+              </div>
+
+              <div class="md:col-span-2">
+                <label class="block font-semibold text-slate-700 mb-1">ชื่อผลิตภัณฑ์ (ดึงอัตโนมัติ)</label>
+                <input id="tc-d-productName" type="text" value="${escapeHtml(d.productName)}" placeholder="ชื่อสินค้า / แบรนด์" class="w-full px-3 py-2 rounded-xl border border-slate-300 text-xs">
+              </div>
+              <div>
+                <label class="block font-semibold text-slate-700 mb-1">Branch (ดึงอัตโนมัติตาม Order)</label>
+                <input id="tc-d-branch" list="tc-branch-datalist" value="${escapeHtml(d.branch)}" placeholder="เช่น CDS CL, CDS CO, CDS WH" class="w-full px-3 py-2 rounded-xl border border-slate-300 text-xs">
+              </div>
+              <div>
+                <label class="block font-semibold text-slate-700 mb-1">ชื่อ DA (ตาม Admin ที่ทำ)</label>
+                <input id="tc-d-daName" type="text" value="${escapeHtml(d.daName)}" placeholder="ชื่อ DA / Admin" class="w-full px-3 py-2 rounded-xl border border-slate-300 text-xs">
+              </div>
+
+              <div class="md:col-span-2">
+                <label class="block font-semibold text-slate-700 mb-1">Details (รายละเอียดเคสที่เกิด) *</label>
+                <input id="tc-d-details" type="text" value="${escapeHtml(d.details)}" placeholder="เช่น ส่งผิด / เปลี่ยนไซส์ / สินค้ามีตำหนิ" class="w-full px-3 py-2 rounded-xl border border-slate-300 text-xs">
+              </div>
+              <div>
+                <label class="block font-semibold text-slate-700 mb-1">KRT / KNJ</label>
+                <input id="tc-d-krtKnj" type="text" value="${escapeHtml(d.krtKnj)}" placeholder="เช่น KRT0402612000004" class="w-full px-3 py-2 rounded-xl border border-slate-300 font-mono text-xs">
+              </div>
+              <div>
+                <label class="block font-semibold text-slate-700 mb-1">สถานะ</label>
+                <select id="tc-d-status" class="w-full px-3 py-2 rounded-xl border border-slate-300 bg-white text-xs font-semibold">
+                  ${TIKTOK_CASE_STATUSES.map(st => `<option value="${escapeHtml(st)}" ${d.status === st ? 'selected' : ''}>${escapeHtml(st)}</option>`).join('')}
+                </select>
+              </div>
+
+              <div class="md:col-span-3">
+                <label class="block font-semibold text-slate-700 mb-1">หมายเหตุ</label>
+                <input id="tc-d-remark" type="text" value="${escapeHtml(d.remark)}" placeholder="หมายเหตุเพิ่มเติม (ถ้ามี)" class="w-full px-3 py-2 rounded-xl border border-slate-300 text-xs">
+              </div>
+              <div class="flex items-end">
+                <button id="tc-add-case-btn" class="w-full inline-flex items-center justify-center gap-1.5 px-4 py-2 rounded-xl bg-tiktok-pink hover:bg-rose-600 text-white text-xs font-semibold shadow-sm transition">
+                  <i data-lucide="plus" class="w-4 h-4"></i>
+                  บันทึกเคสลงตาราง
+                </button>
+              </div>
+            </div>
+            <datalist id="tc-branch-datalist">
+              ${uniqueBranches.map(b => `<option value="${escapeHtml(b)}"></option>`).join('')}
+            </datalist>
+          </div>
+
+          <!-- Filter Bar -->
+          <div class="bg-white rounded-2xl border border-slate-200 p-3.5 flex flex-wrap items-center justify-between gap-2.5">
+            <div class="flex flex-wrap items-center gap-2">
+              <input id="tc-search-input" type="text" value="${escapeHtml(tc.search)}" placeholder="ค้นหา Order No., Account, Details, KRT/KNJ..." class="px-3 py-1.5 rounded-xl border border-slate-300 text-xs w-64 focus:outline-none focus:ring-2 focus:ring-tiktok-pink/30">
+              <select id="tc-branch-filter" class="px-3 py-1.5 rounded-xl border border-slate-300 text-xs bg-white">
+                <option value="ALL" ${tc.branchFilter === 'ALL' ? 'selected' : ''}>ทุก Branch (${allRows.length})</option>
+                ${uniqueBranches.map(b => `<option value="${escapeHtml(b)}" ${tc.branchFilter === b ? 'selected' : ''}>${escapeHtml(b)}</option>`).join('')}
+              </select>
+              <select id="tc-status-filter" class="px-3 py-1.5 rounded-xl border border-slate-300 text-xs bg-white">
+                <option value="ALL" ${tc.statusFilter === 'ALL' ? 'selected' : ''}>สถานะ: ทั้งหมด</option>
+                ${TIKTOK_CASE_STATUSES.map(st => `<option value="${escapeHtml(st)}" ${tc.statusFilter === st ? 'selected' : ''}>${escapeHtml(st)}</option>`).join('')}
+              </select>
+            </div>
+            <span class="text-[11px] text-slate-400">แก้ไขข้อมูลในตารางได้ทุกช่อง ระบบบันทึกอัตโนมัติ</span>
+          </div>
+
+          <!-- 12-Column TikTok Cases Table (Styled after attached Excel template) -->
+          <div class="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden">
+            <div class="overflow-x-auto">
+              <table class="w-full text-xs text-left border-collapse min-w-[1360px]">
+                <thead>
+                  <tr class="border-b border-slate-300 font-bold text-center">
+                    <th class="p-2 bg-yellow-300 text-slate-900 border-r border-slate-300 w-10">No.</th>
+                    <th class="p-2 bg-yellow-300 text-slate-900 border-r border-slate-300 w-28">DATE</th>
+                    <th class="p-2 bg-yellow-300 text-slate-900 border-r border-slate-300 w-40">Order No.</th>
+                    <th class="p-2 bg-yellow-300 text-slate-900 border-r border-slate-300 w-32">ชื่อ Account ลูกค้า</th>
+                    <th class="p-2 bg-yellow-300 text-slate-900 border-r border-slate-300 w-24">ราคาสินค้า</th>
+                    <th class="p-2 bg-yellow-300 text-slate-900 border-r border-slate-300 w-36">ชื่อผลิตภัณฑ์</th>
+                    <th class="p-2 bg-cyan-300 text-slate-900 border-r border-slate-300 w-56">Details</th>
+                    <th class="p-2 bg-yellow-300 text-slate-900 border-r border-slate-300 w-44">KRT / KNJ</th>
+                    <th class="p-2 bg-yellow-300 text-slate-900 border-r border-slate-300 w-24">Branch</th>
+                    <th class="p-2 bg-yellow-300 text-slate-900 border-r border-slate-300 w-24">ชื่อ DA</th>
+                    <th class="p-2 bg-cyan-300 text-slate-900 border-r border-slate-300 w-36">สถานะ</th>
+                    <th class="p-2 bg-yellow-300 text-slate-900 border-r border-slate-300 w-44">หมายเหตุ</th>
+                    <th class="p-2 bg-slate-100 text-slate-500 w-9"></th>
+                  </tr>
+                </thead>
+                <tbody class="divide-y divide-slate-200">
+                  ${filteredRows.length === 0 ? `
+                    <tr>
+                      <td colspan="13" class="p-8 text-center text-slate-400">
+                        ยังไม่มีเคสในเดือน ${escapeHtml(formatThaiMonthLabel(monthKey))} — เลือก Order ด้านบนและกด <strong>"บันทึกเคสลงตาราง"</strong>
+                      </td>
+                    </tr>
+                  ` : filteredRows.map((row, idx) => {
+                    const isCancelRow = row.status === 'ยกเลิก';
+                    return `
+                      <tr class="hover:bg-slate-50/70 ${isCancelRow ? 'bg-rose-50/60' : ''}">
+                        <td class="p-1.5 border-r border-slate-200 text-center font-mono text-slate-500">${idx + 1}</td>
+                        <td class="p-1 border-r border-slate-200">
+                          <input data-tcrow="${escapeHtml(row.id)}" data-tcfield="date" type="date" value="${escapeHtml(row.date || '')}" class="w-full bg-transparent px-1 py-0.5 text-[11px] font-mono focus:outline-none focus:bg-white rounded">
+                        </td>
+                        <td class="p-1 border-r border-slate-200 bg-orange-50/60">
+                          <input data-tcrow="${escapeHtml(row.id)}" data-tcfield="orderNo" value="${escapeHtml(row.orderNo || '')}" class="w-full bg-transparent px-1 py-0.5 text-[11px] font-mono font-semibold text-slate-800 focus:outline-none focus:bg-white rounded">
+                        </td>
+                        <td class="p-1 border-r border-slate-200">
+                          <input data-tcrow="${escapeHtml(row.id)}" data-tcfield="customerAccount" value="${escapeHtml(row.customerAccount || '')}" class="w-full bg-transparent px-1 py-0.5 focus:outline-none focus:bg-white rounded">
+                        </td>
+                        <td class="p-1 border-r border-slate-200 text-right font-mono">
+                          <input data-tcrow="${escapeHtml(row.id)}" data-tcfield="productPrice" type="number" step="0.01" value="${escapeHtml(row.productPrice !== undefined ? row.productPrice : '')}" class="w-full bg-transparent text-right px-1 py-0.5 focus:outline-none focus:bg-white rounded">
+                        </td>
+                        <td class="p-1 border-r border-slate-200">
+                          <input data-tcrow="${escapeHtml(row.id)}" data-tcfield="productName" value="${escapeHtml(row.productName || '')}" class="w-full bg-transparent px-1 py-0.5 focus:outline-none focus:bg-white rounded">
+                        </td>
+                        <td class="p-1 border-r border-slate-200 bg-orange-50/40">
+                          <input data-tcrow="${escapeHtml(row.id)}" data-tcfield="details" value="${escapeHtml(row.details || '')}" class="w-full bg-transparent px-1 py-0.5 focus:outline-none focus:bg-white rounded">
+                        </td>
+                        <td class="p-1 border-r border-slate-200">
+                          <input data-tcrow="${escapeHtml(row.id)}" data-tcfield="krtKnj" value="${escapeHtml(row.krtKnj || '')}" class="w-full bg-transparent px-1 py-0.5 font-mono text-blue-800 focus:outline-none focus:bg-white rounded">
+                        </td>
+                        <td class="p-1 border-r border-slate-200 text-center">
+                          <input data-tcrow="${escapeHtml(row.id)}" data-tcfield="branch" list="tc-branch-datalist" value="${escapeHtml(row.branch || '')}" class="w-full text-center px-1.5 py-0.5 rounded-full text-[11px] font-semibold ${getCaseBranchBadgeClass(row.branch)} focus:outline-none">
+                        </td>
+                        <td class="p-1 border-r border-slate-200 text-center">
+                          <input data-tcrow="${escapeHtml(row.id)}" data-tcfield="daName" value="${escapeHtml(row.daName || '')}" class="w-full text-center px-1.5 py-0.5 rounded-full text-[11px] font-semibold bg-emerald-100 text-emerald-800 focus:outline-none">
+                        </td>
+                        <td class="p-1 border-r border-slate-200 text-center">
+                          <select data-tcrow="${escapeHtml(row.id)}" data-tcfield="status" class="w-full px-2 py-1 rounded-full text-[11px] font-semibold border ${getCaseStatusBadgeClass(row.status)} focus:outline-none">
+                            ${TIKTOK_CASE_STATUSES.map(st => `<option value="${escapeHtml(st)}" class="bg-white text-slate-900" ${row.status === st ? 'selected' : ''}>${escapeHtml(st)}</option>`).join('')}
+                          </select>
+                        </td>
+                        <td class="p-1 border-r border-slate-200 bg-orange-50/40">
+                          <input data-tcrow="${escapeHtml(row.id)}" data-tcfield="remark" value="${escapeHtml(row.remark || '')}" class="w-full bg-transparent px-1 py-0.5 focus:outline-none focus:bg-white rounded">
+                        </td>
+                        <td class="p-1 text-center">
+                          <button data-tcdel="${escapeHtml(row.id)}" class="p-1 rounded text-slate-400 hover:text-rose-600 hover:bg-rose-50" title="ลบเคส">
+                            <i data-lucide="trash-2" class="w-3.5 h-3.5"></i>
+                          </button>
+                        </td>
+                      </tr>
+                    `;
+                  }).join('')}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+      `;
+    }
+
+    function attachTiktokCasesListeners() {
+      const tc = state.tiktokCases;
+      const d = tc.draft;
+
+      const monthInput = document.getElementById('tc-month-input');
+      if (monthInput) monthInput.addEventListener('change', (e) => {
+        if (e.target.value) { tc.selectedMonth = e.target.value; render(); }
+      });
+
+      document.querySelectorAll('[data-tc-month]').forEach(btn => {
+        btn.addEventListener('click', () => {
+          tc.selectedMonth = btn.getAttribute('data-tc-month');
+          render();
+        });
+      });
+
+      const exportBtn = document.getElementById('tc-export-excel-btn');
+      if (exportBtn) exportBtn.addEventListener('click', () => {
+        exportTiktokCasesExcel(tc.selectedMonth);
+      });
+
+      const omsPick = document.getElementById('tc-draft-oms-pick');
+      if (omsPick) omsPick.addEventListener('change', (e) => {
+        if (e.target.value && applyOrderToCaseDraft(e.target.value)) {
+          showToast(`ดึงข้อมูล Order ${e.target.value} เข้าแบบฟอร์มเคสแล้ว`, 'info');
+          render();
+        }
+      });
+
+      const bindDraft = (id, field) => {
+        const el = document.getElementById(id);
+        if (!el) return;
+        const evt = el.tagName === 'SELECT' || el.type === 'date' ? 'change' : 'input';
+        el.addEventListener(evt, (e) => {
+          d[field] = e.target.value;
+          if (field === 'orderNo') {
+            const clean = cleanSprintOrderNo(e.target.value);
+            if (clean && state.orders.some(o => cleanSprintOrderNo(o.id) === clean)) {
+              applyOrderToCaseDraft(clean);
+              render();
+            }
+          }
+        });
+      };
+      bindDraft('tc-d-date', 'date');
+      bindDraft('tc-d-orderNo', 'orderNo');
+      bindDraft('tc-d-customerAccount', 'customerAccount');
+      bindDraft('tc-d-productPrice', 'productPrice');
+      bindDraft('tc-d-productName', 'productName');
+      bindDraft('tc-d-branch', 'branch');
+      bindDraft('tc-d-daName', 'daName');
+      bindDraft('tc-d-details', 'details');
+      bindDraft('tc-d-krtKnj', 'krtKnj');
+      bindDraft('tc-d-status', 'status');
+      bindDraft('tc-d-remark', 'remark');
+
+      const addBtn = document.getElementById('tc-add-case-btn');
+      if (addBtn) addBtn.addEventListener('click', () => {
+        const cleanOid = cleanSprintOrderNo(d.orderNo);
+        if (!cleanOid && !String(d.details || '').trim()) {
+          showToast('กรุณาระบุ Order No. หรือ Details อย่างน้อย 1 ช่อง', 'warning');
+          return;
+        }
+        const targetMonth = (d.date && /^\d{4}-\d{2}/.test(d.date)) ? d.date.slice(0, 7) : tc.selectedMonth;
+        if (!tc.monthlyData[targetMonth]) tc.monthlyData[targetMonth] = [];
+        tc.monthlyData[targetMonth].push({
+          id: 'case_' + Date.now() + '_' + Math.random().toString(36).slice(2, 6),
+          date: d.date || new Date().toISOString().slice(0, 10),
+          orderNo: cleanOid,
+          customerAccount: String(d.customerAccount || '').trim(),
+          productPrice: d.productPrice !== '' ? d.productPrice : '',
+          productName: String(d.productName || '').trim(),
+          details: String(d.details || '').trim(),
+          krtKnj: String(d.krtKnj || '').trim(),
+          branch: String(d.branch || '').trim(),
+          daName: String(d.daName || (getCurrentUser()?.name || '')).trim(),
+          status: d.status || 'อยู่ระหว่างดำเนินการ',
+          remark: String(d.remark || '').trim()
+        });
+        tc.selectedMonth = targetMonth;
+        saveTiktokCasesMonthly();
+        const keepDa = d.daName;
+        const keepDate = d.date;
+        tc.draft = {
+          date: keepDate,
+          orderNo: '',
+          customerAccount: '',
+          productPrice: '',
+          productName: '',
+          details: '',
+          krtKnj: '',
+          branch: '',
+          daName: keepDa,
+          status: 'อยู่ระหว่างดำเนินการ',
+          remark: ''
+        };
+        showToast(`บันทึกเคสลงเดือน ${formatThaiMonthLabel(targetMonth)} เรียบร้อยแล้ว`, 'success');
+        render();
+      });
+
+      const searchEl = document.getElementById('tc-search-input');
+      if (searchEl) searchEl.addEventListener('input', (e) => { tc.search = e.target.value; render(); });
+
+      const branchEl = document.getElementById('tc-branch-filter');
+      if (branchEl) branchEl.addEventListener('change', (e) => { tc.branchFilter = e.target.value; render(); });
+
+      const statusEl = document.getElementById('tc-status-filter');
+      if (statusEl) statusEl.addEventListener('change', (e) => { tc.statusFilter = e.target.value; render(); });
+
+      document.querySelectorAll('[data-tcrow]').forEach(el => {
+        el.addEventListener('change', (e) => {
+          const cid = el.getAttribute('data-tcrow');
+          const field = el.getAttribute('data-tcfield');
+          const rows = tc.monthlyData[tc.selectedMonth] || [];
+          const row = rows.find(r => r.id === cid);
+          if (!row) return;
+          row[field] = field === 'orderNo' ? cleanSprintOrderNo(e.target.value) : e.target.value;
+          saveTiktokCasesMonthly();
+          if (field === 'status' || field === 'branch') render();
+        });
+      });
+
+      document.querySelectorAll('[data-tcdel]').forEach(btn => {
+        btn.addEventListener('click', () => {
+          const cid = btn.getAttribute('data-tcdel');
+          tc.monthlyData[tc.selectedMonth] = (tc.monthlyData[tc.selectedMonth] || []).filter(r => r.id !== cid);
+          saveTiktokCasesMonthly();
+          render();
+        });
+      });
+    }
+
     function renderReportsView() {
+      if ((state.reportSubTab || 'sla') === 'order_template') {
+        return renderOrderTemplateView();
+      }
+      if (state.reportSubTab === 'tiktok_cases') {
+        return renderTiktokCasesView();
+      }
       const user = getCurrentUser();
       const rf = state.reportFilters;
       const orders = getFilteredReportOrders();
@@ -6524,7 +7730,9 @@
       // Navigation buttons
       document.querySelectorAll('[data-nav-toggle]').forEach(btn => {
         btn.addEventListener('click', () => {
-          if (btn.dataset.navToggle === 'sprint_booking') {
+          const target = btn.dataset.navToggle;
+          if (target === 'sprint_booking') {
+            state.reportsNavOpen = false;
             if (state.activeView !== 'sprint_booking') {
               state.sprintNavOpen = true;
               navigateTo('sprint_booking');
@@ -6532,16 +7740,35 @@
               state.sprintNavOpen = !state.sprintNavOpen;
               render();
             }
+          } else if (target === 'reports') {
+            state.sprintNavOpen = false;
+            if (state.activeView !== 'reports') {
+              state.reportsNavOpen = true;
+              navigateTo('reports');
+            } else {
+              state.reportsNavOpen = !state.reportsNavOpen;
+              render();
+            }
           }
         });
       });
       document.querySelectorAll('[data-nav]').forEach(btn => {
         btn.addEventListener('click', () => {
-          if (btn.dataset.sprintSubtab) {
-            state.sprintBooking.subTab = btn.dataset.sprintSubtab;
+          const navId = btn.dataset.nav;
+          const subTab = btn.dataset.subtab;
+          if (navId === 'sprint_booking') {
+            if (subTab) state.sprintBooking.subTab = subTab;
             state.sprintNavOpen = true;
+            state.reportsNavOpen = false;
+          } else if (navId === 'reports') {
+            if (subTab) state.reportSubTab = subTab;
+            state.reportsNavOpen = true;
+            state.sprintNavOpen = false;
+          } else {
+            state.sprintNavOpen = false;
+            state.reportsNavOpen = false;
           }
-          navigateTo(btn.dataset.nav);
+          navigateTo(navId);
         });
       });
 
@@ -6895,6 +8122,12 @@
       });
       if (state.activeView === 'sprint_booking') {
         attachSprintBookingListeners();
+      }
+      if (state.activeView === 'reports' && state.reportSubTab === 'order_template') {
+        attachOrderTemplateListeners();
+      }
+      if (state.activeView === 'reports' && state.reportSubTab === 'tiktok_cases') {
+        attachTiktokCasesListeners();
       }
     }
 
